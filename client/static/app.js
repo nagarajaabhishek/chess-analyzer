@@ -96,18 +96,20 @@ function restoreActiveReview() {
   return true;
 }
 
-// Classification display config (win%-based labels + Chess.com-style extras)
+// Classification display config (Chess.com-aligned)
+// `badge` = board disc glyph · `emoji` = move-list / review markers
+// Prefer symbol badges on the board; use badgeKind:"emoji" only when needed (book).
 const CLS = {
-  brilliant:  { label: "Brilliant",  color: "#22d3ee", symbol: "!!", badge: "!!", emoji: "💎" },
-  great:      { label: "Great",      color: "#38bdf8", symbol: "!",  badge: "!",  emoji: "🔥" },
-  best:       { label: "Best",       color: "#22c55e", symbol: "✓",  badge: "★",  emoji: "⭐" },
-  excellent:  { label: "Excellent",  color: "#4ade80", symbol: "✓",  badge: "✓",  emoji: "👍" },
-  good:       { label: "Good",       color: "#a3e635", symbol: "·",  badge: "·",  emoji: "✅" },
-  book:       { label: "Book",       color: "#a3e635", symbol: "📖", badge: "📖", emoji: "📖" },
-  inaccuracy: { label: "Inaccuracy", color: "#fbbf24", symbol: "?!", badge: "?!", emoji: "⚠️" },
-  mistake:    { label: "Mistake",    color: "#f97316", symbol: "?",  badge: "?",  emoji: "❓" },
-  miss:       { label: "Miss",       color: "#e879f9", symbol: "✖",  badge: "✖",  emoji: "❌" },
-  blunder:    { label: "Blunder",    color: "#ef4444", symbol: "??", badge: "??", emoji: "💥" },
+  brilliant:  { label: "Brilliant",  color: "#1fcac4", symbol: "!!", badge: "!!", emoji: "💎" },
+  great:      { label: "Great",      color: "#3b9ac8", symbol: "!",  badge: "!",  emoji: "🔥" },
+  best:       { label: "Best",       color: "#5e9c3f", symbol: "★",  badge: "★",  emoji: "⭐" },
+  excellent:  { label: "Excellent",  color: "#75b847", symbol: "👍", badge: "👍", emoji: "👍", badgeKind: "emoji" },
+  good:       { label: "Good",       color: "#95b03a", symbol: "✓",  badge: "✓",  emoji: "✅" },
+  book:       { label: "Book",       color: "#a38b5c", symbol: "📖", badge: "📖", emoji: "📖", badgeKind: "emoji" },
+  inaccuracy: { label: "Inaccuracy", color: "#e0b029", symbol: "?!", badge: "?!", emoji: "⚠️" },
+  mistake:    { label: "Mistake",    color: "#e6912c", symbol: "?",  badge: "?",  emoji: "❓" },
+  miss:       { label: "Miss",       color: "#c75c8a", symbol: "✖",  badge: "✕",  emoji: "❌" },
+  blunder:    { label: "Blunder",    color: "#c9433b", symbol: "??", badge: "??", emoji: "💥" },
 };
 // Display order for the review summary table (best → worst)
 const CLS_ORDER = ["brilliant", "great", "best", "excellent", "good", "book", "inaccuracy", "mistake", "miss", "blunder"];
@@ -1649,41 +1651,70 @@ function applyEndGameKingHighlights() {
   }
 }
 
-/** Dark text on bright discs (yellow/lime); white on saturated reds/blues. */
+/** Dark text on bright/warm discs; white on deeper greens/reds/blues. */
 function clsBadgeContrast(cls) {
-  return (cls === "inaccuracy" || cls === "good" || cls === "book" || cls === "excellent")
+  return (cls === "inaccuracy" || cls === "book")
     ? "#110c07"
     : "#ffffff";
 }
 
-function highlightSquares(uci, cls) {
-  // Clear any existing highlight classes
-  const classesToRemove = ["hl-king-win", "hl-king-lose", "hl-king-draw"];
-  Object.keys(CLS).forEach(c => classesToRemove.push(`hl-${c}-from`, `hl-${c}-to`));
-  document.querySelectorAll("#board [class*='hl-']").forEach(el => {
-    classesToRemove.forEach(c => el.classList.remove(c));
+function hexToRgba(hex, alpha) {
+  const h = String(hex || "").replace("#", "").trim();
+  if (h.length !== 3 && h.length !== 6) return `rgba(107, 114, 128, ${alpha})`;
+  const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
+  const n = parseInt(full, 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+function clearSquareHighlights() {
+  document.querySelectorAll("#board .hl-from, #board .hl-to").forEach((el) => {
+    el.classList.remove("hl-from", "hl-to");
+    el.style.removeProperty("box-shadow");
   });
-  document.querySelectorAll("#board .sq-badge").forEach(el => el.remove());
+  // Legacy per-class highlight names (in case any remain)
+  const legacy = [];
+  Object.keys(CLS).forEach((c) => legacy.push(`hl-${c}-from`, `hl-${c}-to`));
+  document.querySelectorAll("#board [class*='hl-']").forEach((el) => {
+    legacy.forEach((c) => el.classList.remove(c));
+  });
+  document.querySelectorAll("#board .sq-badge").forEach((el) => el.remove());
+}
+
+function highlightSquares(uci, cls) {
+  clearSquareHighlights();
 
   if (!uci || !cls || uci.length < 4) return;
   const from = uci.slice(0, 2);
   const to   = uci.slice(2, 4);
   const fromEl = document.querySelector(`#board .square-${from}`);
   const toEl   = document.querySelector(`#board .square-${to}`);
-  if (fromEl) fromEl.classList.add(`hl-${cls}-from`);
-  if (toEl)   toEl.classList.add(`hl-${cls}-to`);
+
+  // Tint from this move's classification color (badge + squares stay in sync while scrubbing)
+  const color = (CLS[cls] && CLS[cls].color) || "#6b7280";
+  if (fromEl) {
+    fromEl.classList.add("hl-from");
+    fromEl.style.boxShadow = `inset 0 0 0 999px ${hexToRgba(color, 0.38)}`;
+  }
+  if (toEl) {
+    toEl.classList.add("hl-to");
+    toEl.style.boxShadow = `inset 0 0 0 999px ${hexToRgba(color, 0.58)}`;
+  }
 
   // Classification disc on the destination square — color + glyph match this move
   if (toEl && CLS[cls]) {
     const info = CLS[cls];
     const badge = document.createElement("span");
-    badge.className = `sq-badge sq-badge--${cls}`;
+    const isEmoji = info.badgeKind === "emoji";
+    badge.className = `sq-badge sq-badge--${cls}${isEmoji ? " sq-badge--emoji" : ""}`;
     badge.textContent = info.badge;
     badge.setAttribute("role", "img");
     badge.setAttribute("aria-label", info.label);
     badge.style.background = info.color;
-    badge.style.color = clsBadgeContrast(cls);
-    badge.style.fontSize = Math.max(10, Math.round(toEl.offsetWidth * 0.20)) + "px";
+    if (!isEmoji) badge.style.color = clsBadgeContrast(cls);
+    // Two-char badges (!!, ??, ?!) need a slightly smaller glyph to stay inside the disc
+    const multi = [...info.badge].length > 1; // emoji-safe length
+    const scale = isEmoji ? 0.20 : (multi ? 0.16 : 0.22);
+    badge.style.fontSize = Math.max(9, Math.round(toEl.offsetWidth * scale)) + "px";
     toEl.appendChild(badge);
   }
 }

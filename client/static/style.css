@@ -1640,60 +1640,45 @@ body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
 #board, .board-b72b1 {
   touch-action: none !important;
 }
-/* Quality-based board highlighting overrides */
-.hl-best-from       { background: rgba(74, 222, 128, 0.22) !important; }
-.hl-best-to         { background: rgba(74, 222, 128, 0.40) !important; }
-
-.hl-excellent-from  { background: rgba(134, 239, 172, 0.22) !important; }
-.hl-excellent-to    { background: rgba(134, 239, 172, 0.40) !important; }
-
-.hl-good-from       { background: rgba(190, 242, 100, 0.18) !important; }
-.hl-good-to         { background: rgba(190, 242, 100, 0.35) !important; }
-
-.hl-inaccuracy-from { background: rgba(251, 191, 36, 0.20) !important; }
-.hl-inaccuracy-to   { background: rgba(251, 191, 36, 0.42) !important; }
-
-.hl-mistake-from    { background: rgba(249, 115, 22, 0.22) !important; }
-.hl-mistake-to      { background: rgba(249, 115, 22, 0.45) !important; }
-
-.hl-blunder-from    { background: rgba(239, 68, 68, 0.25) !important; }
-.hl-blunder-to      { background: rgba(239, 68, 68, 0.50) !important; }
-
-/* Classes that previously had no square tint at all */
-.hl-brilliant-from  { background: rgba(34, 211, 238, 0.22) !important; }
-.hl-brilliant-to    { background: rgba(34, 211, 238, 0.42) !important; }
-
-.hl-great-from      { background: rgba(56, 189, 248, 0.22) !important; }
-.hl-great-to        { background: rgba(56, 189, 248, 0.40) !important; }
-
-.hl-book-from       { background: rgba(212, 160, 85, 0.20) !important; }
-.hl-book-to         { background: rgba(212, 160, 85, 0.38) !important; }
-
-.hl-miss-from       { background: rgba(232, 121, 249, 0.22) !important; }
-.hl-miss-to         { background: rgba(232, 121, 249, 0.42) !important; }
+/* Move from/to tints use inline box-shadow from CLS[cls].color in JS (.hl-from / .hl-to). */
 
 /* Classification disc on the move's destination square. Background/glyph are
    set per-move in JS from CLS[cls] so scrubbing updates color + judgement. */
 .sq-badge {
   position: absolute;
-  top: 3%;
-  right: 3%;
-  width: 36%;
-  height: 36%;
-  min-width: 17px;   /* stays legible on phone-sized squares */
-  min-height: 17px;
+  top: 2%;
+  right: 2%;
+  width: 34%;
+  height: 34%;
+  min-width: 16px;
+  min-height: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 50%;
   background: rgba(17, 12, 7, 0.86); /* fallback; JS overrides with CLS color */
   color: #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
-  font-family: "IBM Plex Sans", system-ui, sans-serif;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  /* Symbol glyphs by default — color-emoji use .sq-badge--emoji */
+  font-family: "Segoe UI Symbol", "Apple Symbols", "Noto Sans Symbols 2", system-ui, sans-serif;
   font-weight: 800;
+  font-style: normal;
   line-height: 1;
+  letter-spacing: -0.04em;
+  overflow: hidden;
+  white-space: nowrap;
   pointer-events: none;
   z-index: 12;
+  -webkit-font-smoothing: antialiased;
+}
+.sq-badge--emoji {
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: inherit;
+  /* Keep the colored disc; emoji sits centered on top */
+  text-shadow: none;
+  -webkit-font-smoothing: auto;
 }
 
 /* Controls */
