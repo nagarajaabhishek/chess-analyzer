@@ -47,3 +47,38 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
 }
+
+/// UIScene lifecycle (required on iOS 27: apps without a scene manifest crash at launch).
+/// The window and its root view controller (CAPBridgeViewController) are created by UIKit
+/// from `UISceneStoryboardFile` in Info.plist, so nothing needs to be built here.
+///
+/// Under scenes, URL opens and Universal Links no longer reach the AppDelegate methods
+/// above, so they are forwarded to Capacitor from here.
+class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        // Cold launch via URL or Universal Link: openURLContexts / continue are not called in that case.
+        if !connectionOptions.urlContexts.isEmpty {
+            self.scene(scene, openURLContexts: connectionOptions.urlContexts)
+        }
+        if let userActivity = connectionOptions.userActivities.first {
+            self.scene(scene, continue: userActivity)
+        }
+    }
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        for context in URLContexts {
+            var options: [UIApplication.OpenURLOptionsKey: Any] = [.openInPlace: context.options.openInPlace]
+            if let source = context.options.sourceApplication { options[.sourceApplication] = source }
+            if let annotation = context.options.annotation { options[.annotation] = annotation }
+            _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, open: context.url, options: options)
+        }
+    }
+
+    func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, continue: userActivity, restorationHandler: { _ in })
+    }
+
+}
