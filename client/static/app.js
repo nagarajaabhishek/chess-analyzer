@@ -47,6 +47,82 @@ let sharedSfReady = null;
 const LAST_USERNAME_KEY = "chesscom_last_user";
 const ACTIVE_REVIEW_KEY = "chessnow_active_review";
 
+/** Stable identity of a game for review caching (Chess.com URL, or generated PGN id). */
+function getReviewGameId(game = state.currentGame) {
+  if (!game) return null;
+  return game.url || game.id || "pgn";
+}
+
+function getReviewCacheKey(game = state.currentGame) {
+  if (!game || !window.ReviewMath) return null;
+  return `${ReviewMath.REVIEW_CACHE_PREFIX}${getReviewGameId(game)}_${state.analysisMode || "normal"}`;
+}
+
+/**
+ * Write the current analysis (including explored variations) back to localStorage
+ * so reopen / refresh keeps user-played side lines.
+ */
+function persistReviewCache() {
+  if (!state.result || !state.currentGame) return false;
+  const cacheKey = getReviewCacheKey();
+  if (!cacheKey) return false;
+  // Never write a review under another game's key (e.g. while switching games,
+  // state.result can briefly still be the previous game's analysis).
+  if (state.result.game_id && state.result.game_id !== getReviewGameId()) return false;
+  try {
+    // Keep a lightweight marker so UI can show "cached" after variation edits too
+    state.result.analysis_meta = {
+      ...(state.result.analysis_meta || {}),
+      has_user_variations: reviewHasUserVariations(state.result),
+      variations_saved_at: Date.now(),
+    };
+    localStorage.setItem(cacheKey, JSON.stringify(state.result));
+    return true;
+  } catch (err) {
+    console.warn("Could not save review cache (quota?):", err);
+    return false;
+  }
+}
+
+function reviewHasUserVariations(result) {
+  if (!result) return false;
+  if (result.root_variations?.some(v => v?.length)) return true;
+  if (!result.moves?.length) return false;
+  const walk = (moves) => {
+    for (const m of moves) {
+      if (m.variations && m.variations.length) return true;
+      if (m.cls === "variation") return true;
+    }
+    return false;
+  };
+  return walk(result.moves);
+}
+
+/** Copy user-explored variation trees onto a freshly analysed main line (match by UCI). */
+function mergeUserVariations(freshResult, oldResult) {
+  if (!freshResult?.moves?.length || !oldResult?.moves?.length) return freshResult;
+
+  const mergeLine = (freshMoves, oldMoves) => {
+    if (!freshMoves || !oldMoves) return;
+    const n = Math.min(freshMoves.length, oldMoves.length);
+    for (let i = 0; i < n; i++) {
+      const fm = freshMoves[i];
+      const om = oldMoves[i];
+      if (!fm || !om) continue;
+      if (fm.uci && om.uci && fm.uci !== om.uci) break;
+      if (om.variations?.length) {
+        fm.variations = JSON.parse(JSON.stringify(om.variations));
+      }
+    }
+  };
+
+  mergeLine(freshResult.moves, oldResult.moves);
+  if (oldResult.root_variations?.length) {
+    freshResult.root_variations = JSON.parse(JSON.stringify(oldResult.root_variations));
+  }
+  return freshResult;
+}
+
 function persistActiveReview() {
   if (!state.currentGame) return;
   const payload = {
@@ -55,6 +131,7 @@ function persistActiveReview() {
     analysisMode: state.analysisMode,
     fromCache: !!state.fromCache,
     moveIndex: state.moveIndex,
+    currentVariationPath: state.currentVariationPath || [],
     result: state.result,
   };
   try {
@@ -66,6 +143,8 @@ function persistActiveReview() {
       sessionStorage.setItem(ACTIVE_REVIEW_KEY, JSON.stringify(payload));
     } catch (_) {}
   }
+  // Always mirror variations into the durable review cache when possible
+  persistReviewCache();
 }
 
 function restoreActiveReview() {
@@ -84,7 +163,13 @@ function restoreActiveReview() {
 
   if (data.result) {
     state.result = data.result;
+    state.currentVariationPath = Array.isArray(data.currentVariationPath)
+      ? data.currentVariationPath
+      : [];
     renderAnalysis(data.result);
+    if (state.currentVariationPath.length) {
+      $("btn-main-line")?.classList.remove("hidden");
+    }
     if (typeof data.moveIndex === "number" && data.moveIndex >= -1) {
       requestAnimationFrame(() => goToMove(data.moveIndex));
     }
@@ -564,11 +649,16 @@ function renderGames(games, username) {
 // ══════════════════════════════════════════════════════
 
 async function startAnalysis(game, opts = {}) {
-  state.currentGame = game;
-  persistActiveReview();
+  // Clear the previous game's review BEFORE switching currentGame and persisting:
+  // persistActiveReview() → persistReviewCache() writes state.result under the
+  // *current game's* cache key, so a stale result would be saved against the new game
+  // and then served back as an instant "cache hit".
   state.result = null;
   state.moveIndex = -1;
   state.currentVariation = null;
+  state.currentVariationPath = [];
+  state.currentGame = game;
+  persistActiveReview();
   analysisAbort = { cancelled: false };
   state.fromCache = false;
   state.forceReanalyze = !!opts.forceReanalyze;
@@ -768,7 +858,14 @@ function renderAnalysis(result) {
   const banner = $("cache-banner");
   if (banner) {
     const dismissed = sessionStorage.getItem("chessnow_cache_banner_dismissed") === "1";
-    banner.classList.toggle("hidden", !state.fromCache || dismissed);
+    const hasVars = reviewHasUserVariations(result);
+    banner.classList.toggle("hidden", (!state.fromCache && !hasVars) || dismissed);
+    const bannerText = banner.querySelector(".cache-banner-text");
+    if (bannerText) {
+      bannerText.textContent = hasVars
+        ? "Cached review (includes your variations)."
+        : "Cached review from this browser.";
+    }
   }
 
   // ── Review summary: one White | class | Black table (desktop tab + mobile card)
@@ -1221,7 +1318,19 @@ function getActiveMoves() {
   if (!state.currentVariationPath || !state.currentVariationPath.length) {
     return moves;
   }
-  for (const branch of state.currentVariationPath) {
+  const path = state.currentVariationPath;
+  // Root-level explores (from the starting position / engine click at move 0)
+  if (path[0]?.root || path[0]?.moveIdx === -1) {
+    moves = state.result.root_variations?.[path[0].varIdx] || [];
+    for (let i = 1; i < path.length; i++) {
+      const branch = path[i];
+      if (moves[branch.moveIdx]?.variations?.[branch.varIdx]) {
+        moves = moves[branch.moveIdx].variations[branch.varIdx];
+      } else break;
+    }
+    return moves;
+  }
+  for (const branch of path) {
     if (moves[branch.moveIdx] && moves[branch.moveIdx].variations) {
       moves = moves[branch.moveIdx].variations[branch.varIdx];
     } else {
@@ -1229,6 +1338,218 @@ function getActiveMoves() {
     }
   }
   return moves;
+}
+
+const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+/** FEN at the root of the current variation line (parent move), or game start on main line. */
+function getLineRootFen() {
+  if (!state.currentVariationPath?.length || !state.result?.moves) {
+    return state.result?.start_fen || START_FEN;
+  }
+  const path = state.currentVariationPath;
+  if (path[0]?.root || path[0]?.moveIdx === -1) {
+    // Nested under a root explore: root is game start; deeper levels use parent move FEN
+    let fen = state.result.start_fen || START_FEN;
+    let moves = state.result.root_variations?.[path[0].varIdx] || [];
+    for (let i = 1; i < path.length; i++) {
+      const branch = path[i];
+      const parentMove = moves[branch.moveIdx];
+      if (!parentMove) break;
+      fen = parentMove.fen || fen;
+      if (i < path.length - 1) {
+        moves = parentMove.variations?.[branch.varIdx] || moves;
+      }
+    }
+    return fen;
+  }
+  let moves = state.result.moves;
+  let fen = state.result.start_fen || START_FEN;
+  for (let i = 0; i < path.length; i++) {
+    const branch = path[i];
+    const parentMove = moves[branch.moveIdx];
+    if (!parentMove) break;
+    fen = parentMove.fen || fen;
+    if (i < path.length - 1) {
+      moves = parentMove.variations?.[branch.varIdx] || moves;
+    }
+  }
+  return fen;
+}
+
+/** Pop one variation level and land on the parent branch move (not game start). */
+function exitVariationToParent() {
+  if (!state.currentVariationPath?.length) return false;
+  const path = state.currentVariationPath.slice();
+  const leaf = path.pop();
+  state.currentVariationPath = path;
+  if (!path.length) $("btn-main-line")?.classList.add("hidden");
+  // Rebuild list for the parent line, then land on the branch move's position
+  renderMoveList(state.result.moves);
+  if (leaf.root || leaf.moveIdx === -1) {
+    goToMove(-1);
+  } else {
+    // Explicitly clear any stale -1 before landing on parent
+    state.moveIndex = leaf.moveIdx;
+    goToMove(leaf.moveIdx);
+  }
+  return true;
+}
+
+/**
+ * Build a variation move list by playing UCI plies from startFen.
+ * evalHint (optional) applies the line's score to the last ply.
+ */
+function buildVariationMovesFromPv(startFen, uciList, evalHint) {
+  const chess = new Chess(startFen);
+  const parts = startFen.split(" ");
+  let fullMove = parseInt(parts[5] || "1", 10);
+  let color = (parts[1] || "w") === "b" ? "black" : "white";
+  const out = [];
+
+  for (let i = 0; i < uciList.length; i++) {
+    const uci = uciList[i];
+    if (!uci || uci.length < 4) break;
+    const mv = chess.move({
+      from: uci.slice(0, 2),
+      to: uci.slice(2, 4),
+      promotion: uci[4] || undefined,
+    });
+    if (!mv) break;
+
+    const isLast = i === uciList.length - 1;
+    out.push({
+      move_num: fullMove,
+      color,
+      san: mv.san,
+      uci: mv.from + mv.to + (mv.promotion || ""),
+      fen: chess.fen(),
+      eval_cp: isLast && evalHint?.cp != null ? evalHint.cp : 0,
+      eval_str: isLast && evalHint?.score ? evalHint.score : "0.0",
+      cls: "variation",
+      variations: [],
+    });
+
+    if (color === "black") fullMove += 1;
+    color = color === "white" ? "black" : "white";
+  }
+  return out;
+}
+
+/**
+ * Click an engine MultiPV row → add that PV into the move list in Chess.com order:
+ * - If the next main/var move already matches, follow it (and attach the rest there)
+ * - If you're at the end of the line, append the PV in sequence
+ * - Otherwise create a side variation hanging off the current move
+ */
+function addEngineLineAsVariation(line) {
+  if (!state.result || !state.chess || !line) return;
+
+  let ucis = Array.isArray(line.pv) ? line.pv.filter(Boolean) : [];
+  if (!ucis.length && line.uci) ucis = [line.uci];
+  if (!ucis.length) return;
+
+  const startFen = state.chess.fen();
+  const varMoves = buildVariationMovesFromPv(startFen, ucis, {
+    cp: line.cp,
+    score: line.score,
+  });
+  if (!varMoves.length) return;
+
+  const activeMoves = getActiveMoves();
+  const branchIdx = state.moveIndex;
+  const firstUci = varMoves[0].uci;
+  const nextMain = branchIdx >= 0 ? activeMoves[branchIdx + 1] : activeMoves[0];
+  const atEnd = branchIdx >= activeMoves.length - 1;
+  const onStart = branchIdx < 0;
+
+  // Next ply already matches engine's first move → step into it, then add the remainder
+  if (nextMain && nextMain.uci === firstUci) {
+    const targetIdx = onStart ? 0 : branchIdx + 1;
+    goToMove(targetIdx);
+    if (ucis.length > 1) {
+      addEngineLineAsVariation({
+        ...line,
+        uci: ucis[1],
+        pv: ucis.slice(1),
+        san: varMoves[1]?.san || line.san,
+      });
+    }
+    return;
+  }
+
+  // At end of the active line → extend it in order (flat continuation)
+  if (!onStart && atEnd) {
+    for (const m of varMoves) activeMoves.push(m);
+    $("btn-main-line")?.classList.toggle(
+      "hidden",
+      !(state.currentVariationPath && state.currentVariationPath.length)
+    );
+    renderMoveList(state.result.moves);
+    goToMove(branchIdx + 1); // first new ply
+    persistActiveReview();
+    openSidebarTab("moves");
+    return;
+  }
+
+  // Side variation off current position (or root if at start)
+  if (onStart) {
+    if (!state.result.root_variations) state.result.root_variations = [];
+    let varIdx = state.result.root_variations.findIndex(v => v[0]?.uci === firstUci);
+    if (varIdx === -1) {
+      state.result.root_variations.push(varMoves);
+      varIdx = state.result.root_variations.length - 1;
+    } else if (varMoves.length > state.result.root_variations[varIdx].length) {
+      state.result.root_variations[varIdx] = varMoves;
+    }
+    state.currentVariationPath = [{ moveIdx: -1, varIdx, root: true }];
+  } else {
+    const branchMove = activeMoves[branchIdx];
+    if (!branchMove) return;
+    if (!branchMove.variations) branchMove.variations = [];
+
+    let varIdx = branchMove.variations.findIndex(v => v[0]?.uci === firstUci);
+    if (varIdx === -1) {
+      branchMove.variations.push(varMoves);
+      varIdx = branchMove.variations.length - 1;
+    } else if (varMoves.length > branchMove.variations[varIdx].length) {
+      branchMove.variations[varIdx] = varMoves;
+    }
+    state.currentVariationPath = [
+      ...(state.currentVariationPath || []),
+      { moveIdx: branchIdx, varIdx },
+    ];
+  }
+
+  $("btn-main-line")?.classList.remove("hidden");
+  renderMoveList(state.result.moves);
+  goToMove(0); // first ply of the new side line
+  persistActiveReview();
+  openSidebarTab("moves");
+}
+
+/**
+ * Step back one ply. Inside a variation, never jump to the game's initial
+ * position — leave the variation at the branch point instead.
+ */
+function stepBackOneMove() {
+  if (!state.result) return;
+  const inVar = !!(state.currentVariationPath && state.currentVariationPath.length);
+  if (inVar && state.moveIndex <= 0) {
+    exitVariationToParent();
+    return;
+  }
+  // Guard: never call goToMove(-1) while a variation path is still active
+  if (inVar && state.moveIndex === 1) {
+    goToMove(0);
+    return;
+  }
+  goToMove(state.moveIndex - 1);
+}
+
+function stepForwardOneMove() {
+  if (!state.result) return;
+  goToMove(state.moveIndex + 1);
 }
 
 // After animation ends, attach the played move as a variation on the branch point
@@ -1301,6 +1622,8 @@ function handleSnapEnd() {
 
   renderMoveList(state.result.moves);
   scrollToActive();
+  // Persist side lines into the same localStorage review cache as the analysis
+  persistActiveReview();
   triggerLiveEvaluation(state.chess.fen());
 }
 
@@ -1442,6 +1765,7 @@ function advanceToNextKeyMove() {
   const next = nextErrorIndex();
   if (next !== -1) goToMove(next);
   else if (state.moveIndex < moves.length - 1) goToMove(state.moveIndex + 1);
+  else if (state.currentVariationPath?.length) exitVariationToParent();
   else goToMove(-1);
 }
 
@@ -1477,7 +1801,6 @@ function goToMove(idx) {
   const moves = getActiveMoves();
   state.moveIndex = Math.max(-1, Math.min(idx, moves.length - 1));
 
-  const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
   let fen = START_FEN;
 
   state.selectedSquare = null;
@@ -1488,12 +1811,45 @@ function goToMove(idx) {
   if (oldSvg) oldSvg.remove();
 
   if (state.moveIndex === -1) {
-    state.board.position('start', false);
-    if (state.chess) state.chess.load(START_FEN);
-    updateEvalBar(0, '0.0');
-    $('move-counter').textContent = 'Start';
-    // chessboard.js may rebuild squares after position(); re-apply on next frames
-    scheduleBoardMarks(null, null);
+    // On a variation line, -1 is the branch position — not the game's move 0
+    fen = getLineRootFen();
+    const isGameStart = fen === START_FEN;
+    state.board.position(isGameStart ? "start" : fen, false);
+    if (state.chess) state.chess.load(fen);
+    if (isGameStart) {
+      updateEvalBar(0, "0.0");
+      $("move-counter").textContent = "Start";
+      scheduleBoardMarks(null, null);
+    } else {
+      // Show parent move context at the variation root
+      const path = state.currentVariationPath || [];
+      const leaf = path[path.length - 1];
+      let parentMoves = state.result?.moves || [];
+      if (path[0]?.root || path[0]?.moveIdx === -1) {
+        parentMoves = state.result?.root_variations?.[path[0].varIdx] || [];
+        for (let i = 1; i < path.length - 1; i++) {
+          parentMoves =
+            parentMoves[path[i].moveIdx]?.variations?.[path[i].varIdx] || parentMoves;
+        }
+      } else {
+        for (let i = 0; i < path.length - 1; i++) {
+          parentMoves =
+            parentMoves[path[i].moveIdx]?.variations?.[path[i].varIdx] || parentMoves;
+        }
+      }
+      const parentMove =
+        leaf && leaf.moveIdx >= 0 ? parentMoves[leaf.moveIdx] : null;
+      if (parentMove) {
+        updateEvalBar(parentMove.eval_cp, parentMove.eval_str);
+        $("move-counter").textContent =
+          `${parentMove.move_num}${parentMove.color === "black" ? "…" : "."} ${parentMove.san}`;
+        scheduleBoardMarks(parentMove.uci, parentMove.cls);
+      } else {
+        updateEvalBar(0, "0.0");
+        $("move-counter").textContent = "Variation";
+        scheduleBoardMarks(null, null);
+      }
+    }
   } else {
     const move = moves[state.moveIndex];
     state.board.position(move.fen, false);
@@ -1598,6 +1954,7 @@ function pvListToEngineLines(pvs, fen, whiteToMove) {
     lines.push({
       san,
       uci: pv.uci,
+      pv: pv.pv || (pv.uci ? [pv.uci] : []),
       cp: whiteCp,
       score: formatScore(whiteCp, mateWhite),
       rank: i + 1,
@@ -1811,15 +2168,27 @@ function renderEngineLines(lines) {
     return;
   }
 
+  // Keep raw line objects for click → add-as-variation
+  state.liveEvalLines = lines;
+
   container.innerHTML = lines.map((m, idx) => {
+    const title = "Click to add this line as a variation in the move list";
     return `
-    <div class="engine-line-item">
+    <button type="button" class="engine-line-item engine-line-clickable" data-line-idx="${idx}" title="${title}">
       <span class="line-rank line-rank-${idx + 1}">${idx + 1}</span>
       <span class="line-move">${escapeHtml(m.san)}</span>
       <span class="line-pv">${escapeHtml(m.line || "")}</span>
       <span class="line-eval">${escapeHtml(m.score)}</span>
-    </div>`;
+    </button>`;
   }).join("");
+
+  container.querySelectorAll(".engine-line-clickable").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const idx = parseInt(btn.dataset.lineIdx, 10);
+      const line = state.liveEvalLines[idx];
+      if (line) addEngineLineAsVariation(line);
+    });
+  });
 }
 
 /** "Checkmate" / "Stalemate" / "Draw" when the position has no moves to suggest. */
@@ -1854,6 +2223,7 @@ function liveLinesForDisplay(rawLines, fen) {
     return {
       san: sans[0] || pv.uci,
       uci: pv.uci,
+      pv: pv.pv || (pv.uci ? [pv.uci] : []),
       cp: whiteCp,
       score: formatScore(whiteCp, mateWhite),
       line: sans.slice(1).join(" "),
@@ -2149,49 +2519,81 @@ function drawVisualReviewArrows(arrows) {
 
 // ── Move list ──────────────────────────────────────────
 
+function appendEmptyMoveCell(container) {
+  const empty = document.createElement("div");
+  empty.className = "move-cell empty";
+  container.appendChild(empty);
+}
+
+function appendMoveNum(container, text) {
+  const numCell = document.createElement("div");
+  numCell.className = "move-num";
+  numCell.textContent = text;
+  container.appendChild(numCell);
+}
+
 function renderMovesRange(moves, container, path) {
   let i = 0;
   while (i < moves.length) {
     const white = moves[i];
-    const black = moves[i + 1];
-
-    // Chess.com order: move number | white | black
-    const numCell = document.createElement("div");
-    numCell.className = "move-num";
-    numCell.textContent = white.move_num + ".";
-    container.appendChild(numCell);
-
-    container.appendChild(makeMoveCell(white, i, path));
-
-    if (black) {
-      container.appendChild(makeMoveCell(black, i + 1, path));
-    } else {
-      const empty = document.createElement("div");
-      empty.className = "move-cell empty";
-      container.appendChild(empty);
+    // Start-of-line black (rare on main line; common inside variations)
+    if (white && white.color === "black") {
+      appendMoveNum(container, white.move_num + "…");
+      appendEmptyMoveCell(container);
+      container.appendChild(makeMoveCell(white, i, path));
+      (white.variations || []).forEach((varMoves, varIdx) => {
+        if (!varMoves.length) return;
+        container.appendChild(
+          makeVariationBlock(varMoves, [...path, { moveIdx: i, varIdx }], white.move_num, "black", white)
+        );
+      });
+      i += 1;
+      continue;
     }
 
-    // 4. White variations (spans 1 / -1 in its own row)
-    const whiteVars = white.variations || [];
-    whiteVars.forEach((varMoves, varIdx) => {
-      if (varMoves.length) {
-        const subPath = [...path, { moveIdx: i, varIdx: varIdx }];
-        container.appendChild(makeVariationBlock(varMoves, subPath, white.move_num, 'white'));
-      }
-    });
+    if (!white) break;
+    const black = moves[i + 1] && moves[i + 1].color === "black" ? moves[i + 1] : null;
+    const whiteVars = (white.variations || []).filter(v => v?.length);
+    const blackVars = black ? (black.variations || []).filter(v => v?.length) : [];
 
-    // 5. Black variations (spans 1 / -1 in its own row)
-    if (black) {
-      const blackVars = black.variations || [];
+    // Row: number | White | Black (Black deferred if White has side lines)
+    appendMoveNum(container, white.move_num + ".");
+    container.appendChild(makeMoveCell(white, i, path));
+
+    if (whiteVars.length) {
+      // Keep grid alignment: empty Black slot, then variations, then Black
+      appendEmptyMoveCell(container);
+      whiteVars.forEach((varMoves, varIdx) => {
+        container.appendChild(
+          makeVariationBlock(varMoves, [...path, { moveIdx: i, varIdx }], white.move_num, "white", white)
+        );
+      });
+      if (black) {
+        appendMoveNum(container, "…");
+        appendEmptyMoveCell(container);
+        container.appendChild(makeMoveCell(black, i + 1, path));
+      }
+    } else if (black) {
+      container.appendChild(makeMoveCell(black, i + 1, path));
+    } else {
+      appendEmptyMoveCell(container);
+    }
+
+    if (black && blackVars.length) {
       blackVars.forEach((varMoves, varIdx) => {
-        if (varMoves.length) {
-          const subPath = [...path, { moveIdx: i + 1, varIdx: varIdx }];
-          container.appendChild(makeVariationBlock(varMoves, subPath, black.move_num, 'black'));
-        }
+        container.appendChild(
+          makeVariationBlock(
+            varMoves,
+            [...path, { moveIdx: i + 1, varIdx }],
+            black.move_num,
+            "black",
+            black
+          )
+        );
       });
     }
 
-    i += 2;
+    i += black ? 2 : 1;
   }
 }
 
@@ -2202,6 +2604,20 @@ function renderMoveList(moves) {
 
   // Render main line moves at root level (path is [])
   renderMovesRange(moves, list, []);
+
+  // Variations explored from the starting position (e.g. clicked engine lines at move 0)
+  (state.result?.root_variations || []).forEach((varMoves, varIdx) => {
+    if (varMoves?.length) {
+      list.appendChild(
+        makeVariationBlock(
+          varMoves,
+          [{ moveIdx: -1, varIdx, root: true }],
+          varMoves[0].move_num,
+          varMoves[0].color
+        )
+      );
+    }
+  });
 
   // Render horizontal mobile moves navigation bar in sync
   renderMobileMoveList(getActiveMoves());
@@ -2270,41 +2686,76 @@ function formatSanWithSymbol(san) {
   return san;
 }
 
-// Build an inline variation block: (N. move move ...)
-function makeVariationBlock(varMoves, path, startMoveNum, branchColor) {
+function formatVarEval(move) {
+  if (!move) return "";
+  const raw = (move.eval_str || "").trim();
+  if (raw && raw !== "0.0" && raw !== "0.00" && raw !== "0" && raw !== "+0.00" && raw !== "-0.00") {
+    return raw;
+  }
+  if (typeof move.eval_cp === "number" && move.eval_cp !== 0) {
+    const pawns = move.eval_cp / 100;
+    return (pawns > 0 ? "+" : "") + pawns.toFixed(2);
+  }
+  return "";
+}
+
+/**
+ * Chess.com-style variation strip:
+ *   │ 9. Bxh6 Ng4 -2.02  10. Qd2 -2.49
+ * Parent move is shown as muted context; each ply can show an eval.
+ */
+function makeVariationBlock(varMoves, path, startMoveNum, branchColor, parentMove = null) {
   const wrap = document.createElement("div");
   wrap.className = "variation-block";
-  // span all 3 columns (num + white + black)
   wrap.style.gridColumn = "1 / -1";
 
   const inner = document.createElement("div");
   inner.className = "variation-inner";
   wrap.appendChild(inner);
 
-  inner.appendChild(makeVarToken("(", "var-bracket"));
+  // Muted parent context (Chess.com repeats the branch move at the start of the line)
+  if (parentMove?.san) {
+    if (parentMove.color === "white") {
+      inner.appendChild(makeVarToken(parentMove.move_num + ".", "var-num"));
+    } else {
+      inner.appendChild(makeVarToken(parentMove.move_num + "…", "var-num"));
+    }
+    const ctx = document.createElement("span");
+    ctx.className = "var-context-move";
+    ctx.innerHTML = formatSanWithSymbol(parentMove.san);
+    inner.appendChild(ctx);
+  }
 
   varMoves.forEach((move, idx) => {
-    // Move number label — show for white moves, or for the first black move in var
-    if (move.color === 'white') {
+    if (move.color === "white") {
       inner.appendChild(makeVarToken(move.move_num + ".", "var-num"));
-    } else if (idx === 0) {
+    } else if (idx === 0 && !parentMove) {
+      inner.appendChild(makeVarToken(move.move_num + "…", "var-num"));
+    } else if (move.color === "black" && idx > 0 && varMoves[idx - 1]?.color !== "white") {
       inner.appendChild(makeVarToken(move.move_num + "…", "var-num"));
     }
-    
-    // Pass current path walking down this variation branch
+
     inner.appendChild(makeMoveCell(move, idx, path));
 
-    // Recursively draw sub-variations inside the inline bracket
+    const ev = formatVarEval(move);
+    if (ev) {
+      const evEl = document.createElement("span");
+      evEl.className = "var-eval";
+      evEl.textContent = ev;
+      inner.appendChild(evEl);
+    }
+
     const subVars = move.variations || [];
     subVars.forEach((subVarMoves, subVarIdx) => {
       if (subVarMoves.length) {
         const subPath = [...path, { moveIdx: idx, varIdx: subVarIdx }];
-        inner.appendChild(makeVariationBlock(subVarMoves, subPath, move.move_num, move.color));
+        inner.appendChild(
+          makeVariationBlock(subVarMoves, subPath, move.move_num, move.color, move)
+        );
       }
     });
   });
 
-  inner.appendChild(makeVarToken(")", "var-bracket"));
   return wrap;
 }
 
@@ -2541,10 +2992,13 @@ function renderChart(moves) {
 
 document.addEventListener("keydown", e => {
   if (!state.result) return;
-  const total = state.result.moves.length;
-  if (e.key === "ArrowLeft"  || e.key === "ArrowDown")  goToMove(state.moveIndex - 1);
-  if (e.key === "ArrowRight" || e.key === "ArrowUp")    goToMove(state.moveIndex + 1);
-  if (e.key === "Home") goToMove(-1);
+  const total = getActiveMoves().length;
+  if (e.key === "ArrowLeft"  || e.key === "ArrowDown")  stepBackOneMove();
+  if (e.key === "ArrowRight" || e.key === "ArrowUp")    stepForwardOneMove();
+  if (e.key === "Home") {
+    if (state.currentVariationPath?.length) exitVariationToParent();
+    else goToMove(-1);
+  }
   if (e.key === "End")  goToMove(total - 1);
 });
 
@@ -2573,10 +3027,10 @@ document.addEventListener("keydown", e => {
     if (Math.abs(dx) < SWIPE_THRESHOLD || Math.abs(dx) < Math.abs(dy) * AXIS_LOCK) return;
     if (dx < 0) {
       // swipe left → next move
-      goToMove(state.moveIndex + 1);
+      stepForwardOneMove();
     } else {
       // swipe right → prev move
-      goToMove(state.moveIndex - 1);
+      stepBackOneMove();
     }
   }, { passive: true });
 })();
@@ -2619,10 +3073,13 @@ $("btn-main-line").addEventListener("click", () => {
   renderMoveList(state.result.moves);
   goToMove(firstBranch.moveIdx);
 });
-$("btn-first").addEventListener("click", () => goToMove(-1));
-$("btn-prev").addEventListener("click",  () => goToMove(state.moveIndex - 1));
-$("btn-next").addEventListener("click",  () => goToMove(state.moveIndex + 1));
-$("btn-last").addEventListener("click",  () => goToMove((state.result?.moves.length || 0) - 1));
+$("btn-first").addEventListener("click", () => {
+  if (state.currentVariationPath?.length) exitVariationToParent();
+  else goToMove(-1);
+});
+$("btn-prev").addEventListener("click",  () => stepBackOneMove());
+$("btn-next").addEventListener("click",  () => stepForwardOneMove());
+$("btn-last").addEventListener("click",  () => goToMove(getActiveMoves().length - 1));
 $("btn-flip").addEventListener("click",  () => {
   state.flipped = !state.flipped;
   state.board?.flip();
@@ -2630,8 +3087,8 @@ $("btn-flip").addEventListener("click",  () => {
 });
 
 // Mobile navigation buttons
-$("btn-mobile-prev").addEventListener("click", () => goToMove(state.moveIndex - 1));
-$("btn-mobile-next").addEventListener("click", () => goToMove(state.moveIndex + 1));
+$("btn-mobile-prev").addEventListener("click", () => stepBackOneMove());
+$("btn-mobile-next").addEventListener("click", () => stepForwardOneMove());
 
 // Mobile bottom action bar buttons
 $("btn-mobile-flip").addEventListener("click", () => {
@@ -2647,7 +3104,7 @@ $("btn-mobile-show-best").addEventListener("click", () => {
 });
 $("btn-mobile-retry").addEventListener("click", () => {
   // Go back one move so the user can retry dragging a different variation
-  goToMove(state.moveIndex - 1);
+  stepBackOneMove();
 });
 // Next mistake (falls back to next move, then back to start) — label kept in sync by updateReviewActions()
 $("btn-mobile-next-key").addEventListener("click", advanceToNextKeyMove);
@@ -3324,27 +3781,38 @@ async function runLocalWasmAnalysis(game) {
   if (!window.ReviewMath) throw new Error("ReviewMath failed to load.");
   ReviewMath.purgeStaleReviewCaches(localStorage);
 
-  const cachePrefix = ReviewMath.REVIEW_CACHE_PREFIX;
-  const cacheKey = `${cachePrefix}${game.url || game.id || "pgn"}_${state.analysisMode}`;
-  if (!state.forceReanalyze) {
-    const cached = localStorage.getItem(cacheKey);
-    if (cached) {
-      try {
-        state.result = JSON.parse(cached);
-        state.fromCache = true;
-        renderAnalysis(state.result);
-        return;
-      } catch (_) {
-        localStorage.removeItem(cacheKey);
-      }
-    }
+  const cacheKey = getReviewCacheKey(game);
+  let previousCached = null;
+  try {
+    const raw = cacheKey && localStorage.getItem(cacheKey);
+    if (raw) previousCached = JSON.parse(raw);
+  } catch (_) {
+    previousCached = null;
   }
+  // Ignore an entry that was stored for a different game (defence in depth).
+  if (previousCached?.game_id && previousCached.game_id !== getReviewGameId(game)) {
+    previousCached = null;
+  }
+
+  if (!state.forceReanalyze && previousCached) {
+    state.result = previousCached;
+    state.fromCache = true;
+    renderAnalysis(state.result);
+    return;
+  }
+
+  const keepVariations = !!state.forceReanalyze && reviewHasUserVariations(previousCached);
   state.fromCache = false;
   state.forceReanalyze = false;
 
   analysisInProgress = true;
   try {
     await runLocalWasmAnalysisUncached(game, cacheKey);
+    if (keepVariations && state.result && previousCached) {
+      mergeUserVariations(state.result, previousCached);
+      persistReviewCache();
+      renderMoveList(state.result.moves);
+    }
   } finally {
     analysisInProgress = false;
   }
@@ -3516,6 +3984,7 @@ async function runLocalWasmAnalysisUncached(game, cacheKey) {
   };
 
   const reviewResult = {
+    game_id:        getReviewGameId(game),
     white_player:   game.white,
     black_player:   game.black,
     opening:        game.opening,

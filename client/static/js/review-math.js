@@ -11,7 +11,7 @@
 
   const WIN_K = 0.00368208;
   /** Bump when review math / POV / depth / label / accuracy policy changes. */
-  const REVIEW_CACHE_PREFIX = "review_v7_";
+  const REVIEW_CACHE_PREFIX = "review_v8_";
   const MATE_SCORE = 10000;
 
   function clamp(n, lo, hi) {
