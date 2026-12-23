@@ -1,12 +1,12 @@
 # UI Analysis: Missing Elements & Feature Gaps
 
-Based on a side-by-side comparison of **ChessLens** (Image 1) and the native **Chess.com Analysis Panel** (Image 2), we have identified several missing elements, their primary product purposes, and implementation pathways.
+Based on a side-by-side comparison of **ChessNow** (Image 1) and the native **Chess.com Analysis Panel** (Image 2), we have identified several missing elements, their primary product purposes, and implementation pathways.
 
 ---
 
 ## 🔍 Comparative Table
 
-| Missing Element | Purpose | Implementation Pathway in ChessLens |
+| Missing Element | Purpose | Implementation Pathway in ChessNow |
 | :--- | :--- | :--- |
 | **1. Material Advantage & Captured Pieces** | Displays list of captured pieces for each player and calculates the net material balance (e.g. `+1` pawn or `+3` knight). | Parse the current FEN in `goToMove()` to count missing pieces, then render them as miniature icons under the respective player cards. |
 | **2. Chess Clocks / Timers** | Displays remaining time for both players to simulate the time constraints of the live game. | Extract `%clk` timestamps from the PGN move strings and update the clock values dynamically on each navigation ply. |

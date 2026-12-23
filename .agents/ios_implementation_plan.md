@@ -1,12 +1,12 @@
-# Implementation Plan: ChessLens for iPhone (Local Execution)
+# Implementation Plan: ChessNow for iPhone (Local Execution)
 
-Yes! You can run the entire ChessLens app **completely locally on your iPhone** without needing any external server. 
+Yes! You can run the entire ChessNow app **completely locally on your iPhone** without needing any external server. 
 
 Because iOS is sandboxed, we cannot run a local Python Flask server in the background. Instead, we can run Stockfish directly inside the iOS app using one of two architectures:
 1. **Hybrid WebAssembly Architecture (Recommended)**: Run the same HTML5/CSS/JS code in a native container (using Capacitor/Cordova or as a Progressive Web App) and replace the Python/Stockfish backend with **Stockfish.js (WebAssembly)** running directly inside the phone's browser/WebView.
 2. **Native Swift Architecture**: Build a native iOS app in Swift and compile the Stockfish C++ code as a native iOS library that links directly with Xcode.
 
-Here is the detailed plan to build and deploy ChessLens locally to your iPhone using your Apple Developer Membership.
+Here is the detailed plan to build and deploy ChessNow locally to your iPhone using your Apple Developer Membership.
 
 ---
 
@@ -49,7 +49,7 @@ Since you have an **Apple Developer Membership**, you can compile the app in Xco
 1.  **Install Capacitor** in the project directory:
     ```bash
     npm install @capacitor/core @capacitor/cli
-    npx cap init ChessLens com.yourname.chesslens --web-dir=static
+    npx cap init ChessNow com.yourname.chessnow --web-dir=static
     ```
 2.  **Add the iOS Platform**:
     ```bash
@@ -68,7 +68,7 @@ Since you have an **Apple Developer Membership**, you can compile the app in Xco
     npx cap open ios
     ```
 2.  **Configure Code Signing**:
-    *   In Xcode, select the `ChessLens` project root.
+    *   In Xcode, select the `ChessNow` project root.
     *   Go to **Signing & Capabilities**.
     *   Check **"Automatically manage signing"**.
     *   Select your Apple Developer Account under **Team**.
@@ -83,6 +83,6 @@ Since you have an **Apple Developer Membership**, you can compile the app in Xco
 ## Verification Plan
 
 ### Manual Testing on iPhone
-1.  **Offline Check**: Turn on Airplane Mode. Open ChessLens and run game analysis. Ensure Stockfish WASM executes moves locally on-device.
+1.  **Offline Check**: Turn on Airplane Mode. Open ChessNow and run game analysis. Ensure Stockfish WASM executes moves locally on-device.
 2.  **Performance Check**: Verify that live evaluations complete in under 100ms without heating up the phone or draining battery excessively.
 3.  **Layout Responsiveness**: Test the wood-themed board and sidebar scrolling under vertical (portrait) and horizontal (landscape) rotations.

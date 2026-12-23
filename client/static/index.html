@@ -64,7 +64,7 @@
         "name": "How do I record a club game?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Open Record a game, enter the players, event and date, then play the moves for both sides on the board. ChessNow writes the notation as you go. You can undo a move, step back through the game and set the result at the end."
+          "text": "Open Record a game, enter the players, event, date and an optional description, then play the moves for both sides on the board. ChessNow writes the notation as you go. You can undo a move, step back through the game and set the result at the end."
         }
       },
       {
@@ -305,7 +305,7 @@
   <nav aria-label="Primary" style="width: 100%;">
     <div class="header-inner">
       <div class="logo" id="logo-btn" role="button" tabindex="0" aria-label="ChessNow Home">
-        <span class="logo-icon" aria-hidden="true">♟</span>
+        <span class="logo-icon" aria-hidden="true">♟︎</span>
         <span class="logo-text">ChessNow</span>
       </div>
       <div class="nav-links">
@@ -330,7 +330,7 @@
 <aside id="nav-drawer" class="nav-drawer" role="dialog" aria-modal="true" aria-label="Main menu" hidden>
   <div class="nav-drawer-top">
     <div class="nav-drawer-brand">
-      <span class="logo-icon" aria-hidden="true">♟</span>
+      <span class="logo-icon" aria-hidden="true">♟︎</span>
       <span class="logo-text">ChessNow</span>
     </div>
     <button type="button" id="nav-drawer-close" class="nav-drawer-close" aria-label="Close menu">×</button>
@@ -353,35 +353,35 @@
   <!-- Phones get this app-style home; the landing sections below are hidden there by CSS.
        The analyzer cards (#section-analysis) are shared by both. -->
   <section class="mobile-home">
-    <div class="mobile-home-brand">
-      <span class="logo-icon" aria-hidden="true">♟</span>
+    <h1 class="mobile-home-brand">
+      <span class="logo-icon" aria-hidden="true">♟︎</span>
       <span class="logo-text">ChessNow</span>
-    </div>
-    <h1 class="mobile-home-title">Record and analyze</h1>
-    <button type="button" id="btn-home-record" class="mobile-home-card">
-      <span class="mobile-home-card-icon" aria-hidden="true">✍️</span>
-      <span class="mobile-home-card-text">
+    </h1>
+
+    <button type="button" id="btn-continue-review" class="home-continue hidden">
+      <span id="continue-review-board" class="mini-board" aria-hidden="true"></span>
+      <span class="home-continue-text">
+        <span class="home-continue-label">Continue review</span>
+        <strong id="continue-review-white"></strong>
+        <span class="home-continue-vs">vs</span>
+        <strong id="continue-review-black"></strong>
+        <span id="continue-review-info" class="home-continue-info"></span>
+      </span>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+
+    <div class="home-tiles">
+      <button type="button" id="btn-home-record" class="home-tile home-tile--main">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4"/></svg>
         <strong>Record a game</strong>
-        <span>Engine stays off until you turn it on</span>
-      </span>
-      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
-    </button>
-    <a href="#my-games" class="mobile-home-card">
-      <span class="mobile-home-card-icon" aria-hidden="true">📂</span>
-      <span class="mobile-home-card-text">
+        <span>Analysis stays off</span>
+      </button>
+      <a href="#my-games" class="home-tile">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h6l2 2h8v11H4z"/></svg>
         <strong>My games</strong>
-        <span>Games you recorded on this device</span>
-      </span>
-      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
-    </a>
-    <button type="button" id="btn-continue-review" class="mobile-home-card hidden">
-      <span class="mobile-home-card-icon" aria-hidden="true">♞</span>
-      <span class="mobile-home-card-text">
-        <strong>Continue last review</strong>
-        <span id="continue-review-game"></span>
-      </span>
-      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
-    </button>
+        <span id="home-games-count">Saved on this device</span>
+      </a>
+    </div>
   </section>
 
   <!-- LANDING PAGE (tablet and desktop). style.css hides these sections on phones by class name:
@@ -423,7 +423,7 @@
         <ul class="landing-list">
           <li><strong>Engine off while you record.</strong> No score, no arrows, no hints.</li>
           <li><strong>One switch per game.</strong> Turn analysis on when you want the review, and off again if you don't.</li>
-          <li><strong>Easy to find later.</strong> Search My games by name, event or date, and delete what you don't need.</li>
+          <li><strong>Easy to find later.</strong> Search My games by name, event, date or description, and delete what you don't need.</li>
         </ul>
         <div class="landing-actions">
           <a href="#record" class="btn btn-primary">Record a game</a>
@@ -494,7 +494,7 @@
             <div class="input-wrap">
               <span class="input-icon">♙</span>
               <label for="username-input" class="sr-only">Chess.com username</label>
-              <input id="username-input" type="text" placeholder="Chess.com username" autocomplete="username" autocapitalize="none" autocorrect="off" enterkeyhint="go" spellcheck="false"/>
+              <input id="username-input" type="text" placeholder="Username" autocomplete="username" autocapitalize="none" autocorrect="off" enterkeyhint="go" spellcheck="false"/>
             </div>
             <button id="load-btn" class="btn btn-primary">
               <span class="btn-text">Load Games</span>
@@ -504,7 +504,11 @@
           <div id="home-error" class="inline-error hidden"></div>
         </div>
 
-        <div class="search-card" style="margin-top:16px;">
+        <!-- Phones: folded away behind this button -->
+        <button type="button" id="btn-toggle-pgn" class="home-pgn-toggle" aria-expanded="false" aria-controls="pgn-card">
+          Paste or upload a PGN <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="search-card" id="pgn-card" style="margin-top:16px;">
           <h3 class="search-card-title">Or paste a PGN</h3>
           <p class="search-card-sub">Lichess, Chess.com export, or OTB scoresheet — analysed entirely in your browser.</p>
           <label for="pgn-input" class="sr-only">PGN text</label>
@@ -578,12 +582,9 @@
   </section>
 
   <section class="mobile-home mobile-home--call">
-    <a href="tel:+14243776693" class="mobile-home-card">
-      <span class="mobile-home-card-icon" aria-hidden="true">📞</span>
-      <span class="mobile-home-card-text">
-        <strong>Call Thara and play by voice</strong>
-        <span>+1 (424) 377-6693</span>
-      </span>
+    <a href="tel:+14243776693" class="home-call">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>
+      <span><strong>Play by voice</strong> Call +1 (424) 377-6693</span>
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
     </a>
   </section>
@@ -775,7 +776,7 @@
       <button type="button" id="my-games-new" class="btn btn-primary btn-small">New game</button>
     </div>
     <label for="my-games-search" class="sr-only">Search games</label>
-    <input id="my-games-search" class="club-input" type="search" placeholder="Search names, events or dates" autocomplete="off"/>
+    <input id="my-games-search" class="club-input" type="search" placeholder="Search your games" autocomplete="off"/>
     <div id="my-games-list" class="my-games-list"></div>
     <p id="my-games-where" class="club-note"></p>
     <button type="button" id="my-games-export" class="btn-ghost">Export all games (PGN)</button>
@@ -792,6 +793,7 @@
     <label>Black<input id="rec-black" class="club-input" type="text" maxlength="60" placeholder="Name"/></label>
     <label>Event (optional)<input id="rec-event" class="club-input" type="text" maxlength="80" placeholder="Club night"/></label>
     <label>Date<input id="rec-date" class="club-input" type="date"/></label>
+    <label>Description (optional)<textarea id="rec-description" class="club-input" rows="3" maxlength="500" placeholder="Round 3, board 2, 30 minutes each"></textarea></label>
     <div class="rec-form-actions">
       <button type="button" id="rec-form-cancel" class="btn-ghost">Cancel</button>
       <button type="submit" id="rec-form-submit" class="btn btn-primary">Start game</button>

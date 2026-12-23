@@ -49,7 +49,9 @@ window.ClubGames = (() => {
   };
 
   // ── PGN <-> game ────────────────────────────────────
-  const cleanTag = s => String(s || "").replace(/["\\\[\]\r\n]+/g, " ").trim();
+  // PGN tags are one line in double quotes; swap what would break them for look-alikes
+  const cleanTag = s => String(s || "").replace(/"/g, "'").replace(/\[/g, "(").replace(/\]/g, ")")
+    .replace(/[\\\s]+/g, " ").trim();
   const today = () => {
     const d = new Date();
     return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
@@ -65,6 +67,7 @@ window.ClubGames = (() => {
       Black: cleanTag(game.black) || "Black",
       Result: game.result,
     };
+    if (game.description) tags.Description = cleanTag(game.description);
     if (internal) {
       tags.ChessNowAnalysis = game.analysis ? "on" : "off";
       tags.ChessNowBoard = game.board;
@@ -87,6 +90,7 @@ window.ClubGames = (() => {
       white: tags.White || "White",
       black: tags.Black || "Black",
       event: known(tags.Event),
+      description: tags.Description || "",
       date: known(tags.Date).replace(/\./g, "-"),
       result: RESULTS.includes(tags.Result) ? tags.Result : "*",
       analysis: tags.ChessNowAnalysis === "on",
@@ -229,7 +233,7 @@ window.ClubGames = (() => {
     board.position(chess.fen(), false);
     markSquares();
     $("rec-title").textContent = `${game.white} vs ${game.black}`;
-    $("rec-sub").textContent = [game.event, game.date].filter(Boolean).join(" · ");
+    $("rec-sub").textContent = [game.event, game.date, game.description].filter(Boolean).join(" · ");
     $("rec-status").textContent = statusText();
     $("rec-result").value = game.result;
     $("rec-analysis").checked = game.analysis;
@@ -311,6 +315,7 @@ window.ClubGames = (() => {
     $("rec-black").value = edit ? game.black : "";
     $("rec-event").value = edit ? game.event : "";
     $("rec-date").value = edit ? game.date : today();
+    $("rec-description").value = edit ? game.description : "";
     $("rec-form").classList.remove("hidden");
     $("rec-game").classList.add("hidden");
   }
@@ -326,6 +331,7 @@ window.ClubGames = (() => {
     game.black = cleanTag($("rec-black").value) || "Black";
     game.event = cleanTag($("rec-event").value);
     game.date = $("rec-date").value;
+    game.description = cleanTag($("rec-description").value);
     localStorage.setItem(OPEN_KEY, game.id);
     save();
     showGame();
@@ -388,7 +394,7 @@ window.ClubGames = (() => {
 
   function renderList() {
     const query = $("my-games-search").value.trim().toLowerCase();
-    const shown = list.filter(g => `${g.white} ${g.black} ${g.event} ${g.date}`.toLowerCase().includes(query));
+    const shown = list.filter(g => `${g.white} ${g.black} ${g.event} ${g.date} ${g.description}`.toLowerCase().includes(query));
     $("my-games-export").disabled = !list.some(g => !g.damaged);
     $("my-games-list").innerHTML = shown.map(g => {
       const moves = Math.ceil(g.sans.length / 2);
@@ -401,6 +407,7 @@ window.ClubGames = (() => {
       return `<div class="my-game">
         <button type="button" class="my-game-open" data-open="${id}" ${g.damaged ? "disabled" : ""}>
           <strong>${names}</strong><span>${escapeHtml(info)}</span>
+          ${g.description ? `<span>${escapeHtml(g.description)}</span>` : ""}
         </button>
         <button type="button" class="btn-ghost btn-small" data-delete="${id}" aria-label="Delete ${names}">Delete</button>
       </div>`;
@@ -481,5 +488,7 @@ window.ClubGames = (() => {
     });
   }
 
-  return { init, showRecord, showList, turnAnalysisOff, toPgn, fromPgn };
+  const count = async () => (await store.ids()).length;
+
+  return { init, count, showRecord, showList, turnAnalysisOff, toPgn, fromPgn };
 })();
