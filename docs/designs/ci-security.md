@@ -29,6 +29,8 @@ read-only access (CodeQL may also write its results). No job uses a repository s
 - **Mock sign-in is opt-in.** It needs `ALLOW_MOCK_AUTH=true` and is ignored in production
   or when Twilio is configured. Requiring a "production" flag instead would leave a server
   open whenever someone forgets it.
+- **Unsigned Twilio requests are opt-in**, for the same reason. They need
+  `ALLOW_UNSIGNED_TWILIO=true` and are refused in production or when `TWILIO_AUTH_TOKEN` is set.
 - **Capacitor version test.** The iOS app is built from Swift pins, so an npm security
   update alone would not reach it.
 - **No deployment from CI.** Render deploys on its own; it can be set to wait for checks.

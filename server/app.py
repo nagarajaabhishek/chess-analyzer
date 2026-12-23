@@ -135,6 +135,12 @@ def add_cors_headers(response):
     return response
 
 
+def _server_error():
+    """Log the exception being handled and return a 500 that reveals nothing about it."""
+    app.logger.exception("%s %r failed", request.method, request.path)
+    return jsonify({"error": "Something went wrong. Please try again."}), 500
+
+
 # ── Twilio credentials (loaded from .env) ──
 # All Twilio REST calls and webhook-signature verification authenticate with the
 # account-level Account SID + Auth Token pair. (An API Key SID/Secret pair would also
@@ -161,10 +167,27 @@ BASE_URL = os.environ.get("BASE_URL", "https://chessnow.app")
 # Inbound local-number voice rate used for cost-per-game estimates (USD/min).
 TWILIO_VOICE_COST_PER_MIN = float(os.environ.get("TWILIO_VOICE_COST_PER_MIN", "0.0085"))
 
-if not TWILIO_AUTH_TOKEN:
-    print("⚠️  TWILIO_AUTH_TOKEN not set — incoming Twilio webhook requests will NOT be "
-          "signature-verified. Anyone who finds these URLs can forge calls/moves. "
-          "Set TWILIO_AUTH_TOKEN (Account SID's Auth Token from the Twilio console) to enable verification.")
+
+def _unsigned_twilio_allowed():
+    """Whether voice webhooks accept requests without a Twilio signature.
+
+    That lets anyone who can reach the server fake calls and moves, so it needs an
+    explicit ALLOW_UNSIGNED_TWILIO=true and never applies on a production server or
+    when TWILIO_AUTH_TOKEN is set, because real signatures can then be checked.
+    """
+    if TWILIO_AUTH_TOKEN:
+        return False
+    if "production" in (os.environ.get("ENV"), os.environ.get("FLASK_ENV")):
+        return False
+    return os.environ.get("ALLOW_UNSIGNED_TWILIO", "").strip().lower() == "true"
+
+
+if _unsigned_twilio_allowed():
+    print("⚠️  ALLOW_UNSIGNED_TWILIO is on — anyone who can reach this server can fake "
+          "calls and moves. Use it for local development only.")
+elif not TWILIO_AUTH_TOKEN:
+    print("⚠️  TWILIO_AUTH_TOKEN not set — all Twilio voice requests will be refused. Set it "
+          "(Twilio console), or for local development set ALLOW_UNSIGNED_TWILIO=true in server/.env.")
 
 CACHE_FILE = "analysis_cache.json"
 analysis_cache = {}
@@ -462,9 +485,9 @@ def run_analysis(task_id, pgn_text, username, time_per_move, cache_key=None, pho
         task["status"] = "done"
         task["progress"] = 100
 
-    except Exception as exc:
-        import traceback
-        task.update(status="error", error=f"{exc}\n{traceback.format_exc()}")
+    except Exception:
+        app.logger.exception("Game analysis failed")
+        task.update(status="error", error="Analysis failed. Please try again.")
 
 
 # ──────────────────────────────────────────────
@@ -563,8 +586,8 @@ def get_public_stats():
         ).scalar() or 0
         calls = db.session.execute(db.select(func.count(CallLog.id))).scalar() or 0
         return jsonify({"voice_games_total": voice_games, "calls_total": calls})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return _server_error()
 
 
 @app.route("/api/games/live")
@@ -588,8 +611,8 @@ def get_live_games():
                 "last_activity_at": g.last_activity_at.isoformat() if g.last_activity_at else None,
             })
         return jsonify({"games": live_games})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return _server_error()
 
 
 
@@ -668,8 +691,8 @@ def get_games(username):
 
         return jsonify({"games": formatted, "username": username, "count": len(formatted)})
 
-    except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+    except Exception:
+        return _server_error()
 
 
 @app.route("/api/analyze", methods=["POST"])
@@ -820,8 +843,8 @@ def live_eval():
             
         return jsonify({"lines": lines})
 
-    except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+    except Exception:
+        return _server_error()
 
 
 # ── Account Authentication & Database Operations ──
@@ -943,8 +966,8 @@ def auth_phone():
                 print(f"⚠️  Twilio OTP SMS exception: {se}")
 
         return jsonify({"status": "otp_sent", "phone": phone_clean, "mock": is_mock and allow_mock})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return _server_error()
 
 
 @app.route("/api/auth/verify", methods=["POST"])
@@ -1002,8 +1025,8 @@ def auth_verify():
             db.session.commit()
 
         return jsonify({"status": "success", "phone": phone_clean, "token": token})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return _server_error()
 
 
 @app.route("/api/games", methods=["GET"])
@@ -1039,8 +1062,8 @@ def get_user_games():
                 "created_at": g.created_at.isoformat()
             })
         return jsonify({"games": games_list})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return _server_error()
 
 
 # ── Live Voice Game Helpers ──
@@ -1263,11 +1286,13 @@ def make_twiml_response(xml_content):
 def _twilio_request_is_valid():
     """Verify the X-Twilio-Signature header against the request Twilio actually sent.
 
-    Returns True (skips verification) if TWILIO_AUTH_TOKEN isn't configured — a startup
-    warning already flags that case so it isn't a silent gap.
+    Without TWILIO_AUTH_TOKEN nothing can be verified, so every request is refused
+    unless local development has opted out (see _unsigned_twilio_allowed).
     """
-    if app.config.get("TESTING") or not TWILIO_AUTH_TOKEN:
+    if app.config.get("TESTING") or _unsigned_twilio_allowed():
         return True
+    if not TWILIO_AUTH_TOKEN:
+        return False
 
     validator = RequestValidator(TWILIO_AUTH_TOKEN)
     signature = request.headers.get("X-Twilio-Signature", "")
@@ -1504,7 +1529,7 @@ Context:
 - {eval_context}
 """
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
     payload = {
         "contents": [{
             "parts": [{
@@ -1518,7 +1543,7 @@ Context:
     }
     
     try:
-        resp = requests.post(url, json=payload, timeout=4)
+        resp = requests.post(url, headers={"x-goog-api-key": GEMINI_API_KEY}, json=payload, timeout=4)
         if resp.status_code == 200:
             resp_data = resp.json()
             candidates = resp_data.get("candidates", [])
@@ -1532,7 +1557,8 @@ Context:
         else:
             print(f"⚠️ Gemini API error {resp.status_code}: {resp.text[:200]}")
     except Exception as e:
-        print(f"⚠️ Gemini API exception: {e}")
+        # Only the type: the message can quote the request, including a malformed key.
+        print(f"⚠️ Gemini API exception: {type(e).__name__}")
         
     return ""
 
@@ -1827,8 +1853,8 @@ def voice_challenge():
             send_challenge_invite_sms(opponent_clean, phone_clean)
 
         return jsonify({"status": "success", "game_id": game.id})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return _server_error()
 
 
 @app.route("/api/voice/pending_challenges", methods=["GET"])
@@ -1856,8 +1882,8 @@ def voice_pending_challenges():
             {"game_id": g.id, "from_phone": g.white_phone, "created_at": g.created_at.isoformat()}
             for g in games
         ]})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return _server_error()
 
 
 @app.route("/api/voice/decline_challenge", methods=["POST"])
@@ -1877,8 +1903,8 @@ def voice_decline_challenge():
         game.result = "aborted"
         db.session.commit()
         return jsonify({"status": "success"})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return _server_error()
 
 
 def _finalize_pvp_game_acknowledgment(game, active_phone):
@@ -2024,9 +2050,9 @@ def log_client_event():
         db.session.add(EventLog(id=str(uuid.uuid4()), event=event))
         db.session.commit()
         return jsonify({"status": "ok"})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        return _server_error()
 
 
 @app.route("/api/admin/metrics", methods=["GET"])
