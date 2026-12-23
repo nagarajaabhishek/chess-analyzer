@@ -3,26 +3,26 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"/>
-  <title>ChessNow — Record Club Games and Review Them with Stockfish</title>
-  <meta name="description" content="Record over-the-board chess games with the engine off, then review them with Stockfish 19 in your browser. Import from Chess.com or PGN. No account needed."/>
+  <title>ChessNow — Free Chess Analysis and Chess by Voice</title>
+  <meta name="description" content="Analyze your chess games free with Stockfish 19, running on your own device, or try playing by voice, now in development. Record club games and import from Chess.com or PGN. No account needed."/>
   <meta name="keywords" content="ChessNow, record chess games, chess scoresheet, club chess, over-the-board chess, chess game review, chess analysis, Stockfish 19, Chess.com game analysis, PGN viewer, PGN export, chess variations, play chess by phone, blindfold chess, accessible chess"/>
 
   <!-- Open Graph / Facebook -->
   <meta property="og:type" content="website"/>
   <meta property="og:site_name" content="ChessNow"/>
   <meta property="og:url" content="https://chessnow.app/"/>
-  <meta property="og:title" content="ChessNow — Record Club Games and Review Them with Stockfish"/>
-  <meta property="og:description" content="Record over-the-board chess games with the engine off, then review them with Stockfish 19 in your browser. Import from Chess.com or PGN. No account needed."/>
+  <meta property="og:title" content="ChessNow — Free Chess Analysis and Chess by Voice"/>
+  <meta property="og:description" content="Analyze your chess games free with Stockfish 19, running on your own device, or try playing by voice, now in development. Record club games and import from Chess.com or PGN. No account needed."/>
   <meta property="og:image" content="https://chessnow.app/og-image.png"/>
   <meta property="og:image:width" content="1200"/>
   <meta property="og:image:height" content="630"/>
-  <meta property="og:image:alt" content="ChessNow: record your club games and review them when you're ready, beside a reviewed game."/>
+  <meta property="og:image:alt" content="ChessNow: analyze your games for free and play chess by voice, beside a reviewed game."/>
 
   <!-- Twitter -->
   <meta property="twitter:card" content="summary_large_image"/>
   <meta property="twitter:url" content="https://chessnow.app/"/>
-  <meta property="twitter:title" content="ChessNow — Record Club Games and Review Them with Stockfish"/>
-  <meta property="twitter:description" content="Record over-the-board chess games with the engine off, then review them with Stockfish 19 in your browser. Import from Chess.com or PGN. No account needed."/>
+  <meta property="twitter:title" content="ChessNow — Free Chess Analysis and Chess by Voice"/>
+  <meta property="twitter:description" content="Analyze your chess games free with Stockfish 19, running on your own device, or try playing by voice, now in development. Record club games and import from Chess.com or PGN. No account needed."/>
   <meta property="twitter:image" content="https://chessnow.app/og-image.png"/>
 
   <!-- JSON-LD Structured Data for WebApplication -->
@@ -39,15 +39,15 @@
       "alternativeText",
       "structuralNavigation"
     ],
-    "description": "Record over-the-board chess games with the engine off, then review them with Stockfish 19 in your browser. Import from Chess.com or PGN. No account needed.",
+    "description": "Analyze your chess games free with Stockfish 19, running on your own device, or try playing by voice, now in development. Record club games and import from Chess.com or PGN. No account needed.",
     "featureList": [
+      "Play chess by voice over a phone call",
       "Record over-the-board games with the engine off",
       "Games saved on the device after every move",
       "Game review with Stockfish 19 in the browser",
       "Rated variations from any position",
       "Chess.com import by username",
-      "PGN import and export, FEN copy",
-      "Play chess by phone call"
+      "PGN import and export, FEN copy"
     ],
     "screenshot": "https://chessnow.app/images/review.webp"
   }
@@ -152,7 +152,7 @@
         "name": "How do I start a game by phone?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Call +1-(4-CHESSNOW-3), which is +1 (424) 377-6693, and play against Thara, our computer opponent. You don't need an app or an account."
+          "text": "Call +1-(4-CHESSNOW-3), which is +1 (424) 377-6693, and play against Thara, our computer opponent. You don't need an app or an account. Voice play is still in development, so expect some rough edges."
         }
       },
       {
@@ -391,13 +391,13 @@
     <div class="hero-glow"></div>
     <div class="hero-layout">
       <div class="hero-content">
-        <h1 class="hero-title">Record your club games. Review them when you're ready.</h1>
-        <p class="hero-sub">Enter the moves with the engine off. When you want answers, switch analysis on for that game and Stockfish 19 reviews it in your browser.</p>
+        <h1 class="hero-title">Analyze your games for free. Play chess by voice.</h1>
+        <p class="hero-sub">Stockfish 19 reviews your games on your own device. Or call Thara and play by speaking your moves, a voice game we're still developing.</p>
         <div class="hero-buttons">
-          <a href="#record" class="btn btn-primary">Record a game</a>
-          <a href="#section-analysis" class="btn btn-secondary">Analyze a game</a>
+          <a href="#section-analysis" class="btn btn-primary">Analyze a game</a>
+          <a href="#section-how-it-works" class="btn btn-secondary">Play by voice</a>
         </div>
-        <p class="hero-note">Already recorded some? Open <a href="#my-games">My games</a>.</p>
+        <p class="hero-note">Playing at a club? <a href="#record">Record a game</a> or open <a href="#my-games">My games</a>.</p>
       </div>
       <figure class="landing-shot hero-shot">
         <img src="/images/review.webp" width="1680" height="1169" loading="lazy" alt="A reviewed game in ChessNow: the board marks 18...Qe5 as a blunder and an arrow shows the better move, next to the rated move list and three engine lines."/>
@@ -408,14 +408,66 @@
   <!-- 2. FACTS -->
   <section class="trust-strip">
     <div class="trust-strip-inner">
-      <span class="trust-item">No account needed</span>
-      <span class="trust-item">Recorded games stay on this device</span>
-      <span class="trust-item">Stockfish 19 runs in your browser</span>
+      <span class="trust-item">Free, with no account</span>
+      <span class="trust-item">Analysis runs on your device</span>
+      <span class="trust-item">Chess by voice, in development</span>
     </div>
   </section>
 
-  <!-- 3. CLUB GAMES -->
-  <section class="home-features" id="section-club-games">
+  <!-- 3. ANALYSIS (main product 1) -->
+  <section class="home-use-cases" id="section-review">
+    <div class="landing-row landing-row--flip">
+      <div class="landing-copy">
+        <h2 class="section-title">Free game analysis, on your own device</h2>
+        <p>Stockfish 19 runs in your browser and reviews the whole game, with an accuracy score for each player. There is nothing to pay and no account to create.</p>
+        <ul class="landing-list">
+          <li><strong>Every move gets a rating,</strong> from 💎 Brilliant to 💥 Blunder. Next mistake jumps to each one worth a second look.</li>
+          <li><strong>Try the move you didn't play.</strong> Stockfish scores it, rates it and shows how it compares with the one from the game.</li>
+          <li><strong>Your variations are kept with the game,</strong> and they go with it when you export.</li>
+        </ul>
+        <div class="landing-actions">
+          <a href="#section-analysis" class="btn btn-primary">Analyze a game</a>
+        </div>
+      </div>
+      <figure class="landing-shot landing-shot--panel">
+        <img src="/images/variation.webp" width="762" height="1216" loading="lazy" alt="Trying 17.Ne4 in a reviewed game. ChessNow says it scores +0.3, better than Rxe6 from the game at -0.9, and lists it as a variation under the game's moves."/>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 4. VOICE (main product 2) -->
+  <section class="home-features" id="section-how-it-works">
+    <div class="landing-row">
+      <div class="landing-copy">
+        <p class="landing-tag">In development</p>
+        <h2 class="section-title">Play chess by voice</h2>
+        <p>Call Thara, our computer opponent, and play a game by saying your moves. It works from any phone, with no screen and no app. You can try it today, but expect some rough edges while we build it.</p>
+        <ul class="landing-list">
+          <li><strong>Say your move.</strong> "e4", "Knight to f3" or "Castle kingside".</li>
+          <li><strong>Ask about the board.</strong> "What's on e4?" or "Repeat position".</li>
+          <li><strong>Keep your eyes free.</strong> Play on a walk, practise blindfold chess, or play without needing to see a board.</li>
+        </ul>
+        <p class="landing-links">
+          <a href="/guides/voice-commands">What you can say</a>
+          <a href="/guides/blindfold-chess">Blindfold training guide</a>
+          <a href="/accessibility">Accessibility</a>
+        </p>
+      </div>
+      <div class="phone-display-section">
+        <div class="phone-label-small">Call</div>
+        <div class="phone-row-main">
+          <a href="tel:+14243776693" id="btn-dial-phone" class="phone-link" title="Click to Call & Copy Number">+1-(4-CHESSNOW-3)</a>
+          <span id="phone-copy-tooltip" class="phone-tooltip-bubble">Copied to clipboard!</span>
+        </div>
+        <div class="phone-sub-display" id="phone-number-display">+1 (424) 377-6693</div>
+        <p class="landing-note">For callers in the US and Canada. Your phone company's normal call rates apply.</p>
+        <button id="btn-home-play" class="btn btn-secondary" type="button">Open the web lobby</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. CLUB GAMES -->
+  <section class="home-use-cases" id="section-club-games">
     <div class="landing-row">
       <div class="landing-copy">
         <h2 class="section-title">A scoresheet that saves itself</h2>
@@ -438,28 +490,7 @@
     </div>
   </section>
 
-  <!-- 4. VARIATIONS -->
-  <section class="home-use-cases" id="section-variations">
-    <div class="landing-row landing-row--flip">
-      <div class="landing-copy">
-        <h2 class="section-title">Try the move you didn't play</h2>
-        <p>Stop at any position in a reviewed game and play something else. Stockfish scores your move, rates it and shows how it compares with the one from the game.</p>
-        <ul class="landing-list">
-          <li><strong>Every move gets a rating,</strong> from 💎 Brilliant to 💥 Blunder, including the ones you try.</li>
-          <li><strong>Follow a line as deep as you like.</strong> Your variations are kept with the game.</li>
-          <li><strong>Go straight to the mistakes.</strong> Next mistake jumps to each move worth a second look.</li>
-        </ul>
-        <div class="landing-actions">
-          <a href="#section-analysis" class="btn btn-primary">Analyze a game</a>
-        </div>
-      </div>
-      <figure class="landing-shot landing-shot--panel">
-        <img src="/images/variation.webp" width="762" height="1216" loading="lazy" alt="Trying 17.Ne4 in a reviewed game. ChessNow says it scores +0.3, better than Rxe6 from the game at -0.9, and lists it as a variation under the game's moves."/>
-      </figure>
-    </div>
-  </section>
-
-  <!-- 5. IMPORT AND EXPORT -->
+  <!-- 6. IMPORT AND EXPORT -->
   <section class="home-features" id="section-import-export">
     <div class="section-container">
       <h2 class="section-title">Bring your games in, take them with you</h2>
@@ -528,31 +559,6 @@
       </div>
       
       <div id="sf-status" class="sf-badge hidden"></div>
-    </div>
-  </section>
-
-  <!-- 7. PLAY BY PHONE -->
-  <section class="home-use-cases" id="section-how-it-works">
-    <div class="landing-row">
-      <div class="landing-copy">
-        <h2 class="section-title">Play by phone</h2>
-        <p>Call Thara, our computer opponent, and play a game by saying your moves. It works from any phone, with no screen and no app.</p>
-        <p class="landing-links">
-          <a href="/guides/voice-commands">What you can say</a>
-          <a href="/guides/blindfold-chess">Blindfold training guide</a>
-          <a href="/accessibility">Accessibility</a>
-        </p>
-      </div>
-      <div class="phone-display-section">
-        <div class="phone-label-small">Call</div>
-        <div class="phone-row-main">
-          <a href="tel:+14243776693" id="btn-dial-phone" class="phone-link" title="Click to Call & Copy Number">+1-(4-CHESSNOW-3)</a>
-          <span id="phone-copy-tooltip" class="phone-tooltip-bubble">Copied to clipboard!</span>
-        </div>
-        <div class="phone-sub-display" id="phone-number-display">+1 (424) 377-6693</div>
-        <p class="landing-note">For callers in the US and Canada. Your phone company's normal call rates apply.</p>
-        <button id="btn-home-play" class="btn btn-secondary" type="button">Open the web lobby</button>
-      </div>
     </div>
   </section>
 

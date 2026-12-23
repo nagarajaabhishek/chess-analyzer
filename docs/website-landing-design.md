@@ -2,21 +2,23 @@
 
 Written 2026-12-23. Covers the landing sections of `#view-home` in `client/static/index.html`.
 
-**Problem.** The page sells only the phone hotline. The product people can use today is the analyzer and club game recording.
+**Two main products.** The project owner set this on 2026-12-23: free analysis that runs on the player's own device, and chess played by voice. Both lead the page, and voice is labelled as in development. Club game recording supports the first.
 
-**Visitor.** A club player on a laptop or tablet who wants their over-the-board games written down and reviewed. Phones never see this page; they get the `.mobile-home` screen.
+**Problem.** The old page sold only the phone line.
+
+**Visitor.** Anyone on a laptop or tablet who wants their games reviewed, or wants to play without a screen. Phones never see this page; they get the `.mobile-home` screen.
 
 ## Page order
 
 | # | Section | Says | Buttons |
 |---|---|---|---|
-| 1 | Hero | Record your club games. Review them when you're ready. | Record a game (`#record`), Analyze a game (`#analysis`) |
-| 2 | Facts strip | No account, games stay on this device, Stockfish 19 runs in the browser | |
-| 3 | Club games | Engine off while recording, saved after every move, analysis switched on per game | Record a game, My games (`#my-games`) |
-| 4 | Variations | Try a move: score, rating emoji, comparison with the game | Analyze a game |
-| 5 | Import and export | Chess.com username, PGN paste or upload, PGN and FEN out | |
-| 6 | Analyzer forms | Existing `#section-analysis`, not changed | |
-| 7 | Play by phone | The hotline, number unchanged | Existing call link and web lobby |
+| 1 | Hero | Analyze your games for free. Play chess by voice. | Analyze a game, Play by voice; text links to Record a game and My games |
+| 2 | Facts strip | Free with no account, analysis on your device, voice in development | |
+| 3 | Analysis | Ratings, accuracy, trying other moves | Analyze a game |
+| 4 | Voice | Say your moves, ask about the board, eyes free. Phone number unchanged | Existing call link and web lobby |
+| 5 | Club games | Engine off while recording, saved after every move | Record a game, My games |
+| 6 | Import and export | Chess.com username, PGN in and out, FEN | |
+| 7 | Analyzer forms | Existing `#section-analysis`, not changed | |
 | 8 | Live phone games | Existing feed, not changed | |
 
 ## Rules for the copy
@@ -24,7 +26,7 @@ Written 2026-12-23. Covers the landing sections of `#view-home` in `client/stati
 - Say only what was tried in the app or read in the code.
 - Say plainly that recorded games live in this browser only, and that clearing site data deletes them.
 - No App Store badge, user counts, ratings, testimonials or license.
-- Voice claims get shorter, never bigger. Friend games, jokes and "adjusts to your rating" are left out because the voice audit found problems with them.
+- Voice is a main product, but claim only what already works. Friend games, jokes and "adjusts to your rating" are left out because the voice audit found problems with them.
 
 ## Technical notes
 

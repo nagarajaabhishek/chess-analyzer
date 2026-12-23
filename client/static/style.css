@@ -651,6 +651,16 @@ body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
 }
 .landing-copy p,
 .landing-list li { font-size: 16px; line-height: 1.6; color: var(--text-2); }
+.landing-copy .landing-tag {
+  display: inline-block;
+  margin-bottom: 12px;
+  padding: 3px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+}
 .landing-list { list-style: none; margin: 20px 0 28px; }
 .landing-list li { padding: 12px 0; border-top: 1px solid var(--border); }
 .landing-list strong { color: var(--text); font-weight: 600; }
