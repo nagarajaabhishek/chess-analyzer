@@ -31,7 +31,6 @@ NUMBER_WORDS = [
 ]
 
 
-@pytest.mark.xfail(strict=True, reason="number words are only handled for a few squares")
 @pytest.mark.parametrize("moves,said,uci", NUMBER_WORDS)
 def test_number_words(phone, seed, played, moves, said, uci):
     gid = seed(moves)
@@ -39,7 +38,6 @@ def test_number_words(phone, seed, played, moves, said, uci):
     assert played(gid)[len(moves.split()):][:1] == [uci]
 
 
-@pytest.mark.xfail(strict=True, reason="lower-casing SAN makes 'bxc4' and 'Bxc4' identical")
 @pytest.mark.parametrize("said", ["b takes c4", "b3 takes c4", "bravo takes c4"])
 def test_b_pawn_is_not_a_bishop(phone, seed, played, said):
     gid = seed("e3 d5 b3 c5 Bd3 c4 a3 h6")
@@ -66,7 +64,6 @@ def test_confirmation_can_be_refused(phone, seed, played, answer):
     assert played(gid) == []
 
 
-@pytest.mark.xfail(strict=True, reason="'play' counts as yes even after 'no'")
 def test_no_dont_play_it_means_no(phone, seed, played):
     gid = seed()
     p = phone()
@@ -93,7 +90,6 @@ def test_which_menu_key_one_does_not_resign(phone, seed, game, played):
     assert played(gid)[6] in ("b1d2", "f3d2")
 
 
-@pytest.mark.xfail(strict=True, reason="number words are not understood in the 'which' answer")
 def test_which_answer_in_words(phone, seed, played):
     gid = seed("d4 d5 Nf3 Nf6 e3 e6")
     p = phone()
@@ -114,7 +110,6 @@ def test_promotion(phone, seed, played, answer, piece):
     assert played(gid)[8] == "b7b8" + piece
 
 
-@pytest.mark.xfail(strict=True, reason="a capturing promotion is treated as four different pawns")
 def test_promotion_by_capture(phone, seed, played):
     gid = seed(PROMOTION)
     p = phone()
@@ -130,7 +125,6 @@ def test_resign(phone, seed, game, said):
     assert game(gid).result == "0-1"
 
 
-@pytest.mark.xfail(strict=True, reason="commands match anywhere inside a sentence")
 @pytest.mark.parametrize("said", ["I don't want to resign", "what are the drawbacks"])
 def test_mentioning_a_command_does_not_end_the_game(phone, seed, game, said):
     gid = seed("e4 e5")
@@ -145,7 +139,6 @@ def test_takeback(phone, seed, played, said):
     assert played(gid) == ["e2e4", "e7e5"]
 
 
-@pytest.mark.xfail(strict=True, reason="only the exact words 'take back' and 'undo' are known")
 @pytest.mark.parametrize("said", ["take that back", "take it back"])
 def test_natural_takeback(phone, seed, played, said):
     gid = seed("e4 e5 Nf3 Nc6")
@@ -172,7 +165,6 @@ def test_impossible_or_unknown_speech_plays_nothing(phone, seed, played, said):
     assert played(gid) == []
 
 
-@pytest.mark.xfail(strict=True, reason="after a pause the keypad falls back to 1 = resign")
 @pytest.mark.parametrize("moves,said", [("", "maybe knight to f3"), (PROMOTION, "b8")])
 def test_late_key_one_answers_the_question(phone, seed, game, played, moves, said):
     gid = seed(moves)
@@ -184,7 +176,6 @@ def test_late_key_one_answers_the_question(phone, seed, game, played, moves, sai
     assert len(played(gid)) > len(moves.split())
 
 
-@pytest.mark.xfail(strict=True, reason="any sentence containing 'castle' castles")
 @pytest.mark.parametrize("said", ["don't castle", "can I castle"])
 def test_mentioning_castling_does_not_castle(phone, seed, played, said):
     gid = seed("e4 e5 Nf3 Nc6 Bc4 Bc5")

@@ -36,7 +36,7 @@ Open http://localhost:5173 — enter a Chess.com username, analyse with WebAssem
 
 ```text
 client/          Analyzer UI, Stockfish WASM, Capacitor iOS
-server/          Voice bot + optional API (not needed for Analyzer daily work)
+server/          Voice bot + optional API (not needed for Analyzer daily work); tests: server/tests/README.md
 projects/        Product specs / OpenSpec notes
 ```
 

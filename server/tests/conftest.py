@@ -17,6 +17,7 @@ for _name in ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_PHONE_NUMBER",
               "FLASK_ENV", "ENV", "TWILIO_USE_LOCAL_WHISPER"):
     os.environ[_name] = ""
 os.environ["ALLOW_MOCK_AUTH"] = "true"
+os.environ["ALLOW_UNSIGNED_TWILIO"] = "true"  # the fake phone does not sign its requests
 os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(_TMP, "test.db")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
