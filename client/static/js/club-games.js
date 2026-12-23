@@ -447,7 +447,10 @@ window.ClubGames = (() => {
     $("my-games-search").addEventListener("input", renderList);
     $("my-games-export").addEventListener("click", () => sharePgnFile(
       list.filter(g => !g.damaged).map(g => toPgn(g)).join("\n"), `ChessNow-games-${today()}.pgn`
-    ));
+    ).catch(err => {
+      console.error("Exporting the games failed", err);
+      window.alert("The games couldn't be exported.");
+    }));
     $("my-games-list").addEventListener("click", e => {
       const btn = e.target.closest("button");
       if (btn?.dataset.open) open(btn.dataset.open);
