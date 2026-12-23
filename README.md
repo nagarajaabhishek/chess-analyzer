@@ -9,7 +9,7 @@ Voice telephony (`server/`) stays in this monorepo but is **secondary** until An
 | **ChessNow Analyzer** | [`client/`](client/) | **Active focus** — web + Capacitor iOS |
 | ChessNow Voice | [`server/`](server/) | Frozen / later — Twilio phone chess |
 
-Official product name: **ChessNow**. Do not reintroduce “ChessLens” or “Voice Chessbot” in user-facing copy. Exception: iOS bundle ID `com.abhisheknagaraja.chesslens` must never change.
+The product name is always **ChessNow**. The iOS bundle ID, `com.abhisheknagaraja.chesslens`, is permanent and must never change.
 
 ---
 
@@ -57,3 +57,11 @@ python3 app.py   # port 5174; loads env from server/.env
 **Signing in without Twilio:** put `ALLOW_MOCK_AUTH=true` in `server/.env`. The code is then printed in the server console, and `123456` also works. It is off unless you set it, and ignored when `ENV` or `FLASK_ENV` is `production` or when Twilio is fully configured. Never set it on a public server: it lets anyone sign in as any phone number.
 
 Requires Twilio (and related) secrets — never commit `.env`. Prefer keeping Voice deploys and secrets off any Analyzer static / App Store pipeline.
+
+---
+
+## License
+
+Copyright (C) 2026 Abhishek Nagaraja. ChessNow is free software under the [GNU General Public License v3.0](LICENSE): you can use, study, change and share it, and versions you distribute must stay under the same license.
+
+It includes [Stockfish.js](https://github.com/nmrugg/stockfish.js), based on [Stockfish](https://github.com/official-stockfish/Stockfish), also under GPLv3. Other bundled libraries keep their own licenses.
