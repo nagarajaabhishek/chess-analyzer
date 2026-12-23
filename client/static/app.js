@@ -164,13 +164,32 @@ function readLastReview() {
   }
 }
 
-/** Mobile home: offer the most recent review, if there is one. */
-function renderContinueReview() {
+/** Small static board for a FEN, as HTML squares. */
+function miniBoardHtml(fen, fromBlack) {
+  const squares = fen.split(" ")[0].replace(/\//g, "").replace(/\d/g, n => ".".repeat(n)).split("");
+  if (fromBlack) squares.reverse();
+  return squares.map(p => p === "." ? "<i></i>"
+    : `<i style="background-image:url(/pieces/${p === p.toUpperCase() ? "w" : "b"}${p.toUpperCase()}.svg)"></i>`).join("");
+}
+
+/** Mobile home: the most recent review (if any) and the number of saved games. */
+function renderMobileHome() {
+  ClubGames.count().then(n => {
+    $("home-games-count").textContent = n ? `${n} saved` : "None saved yet";
+  }).catch(() => {}); // My games itself reports storage problems
+
   const last = readLastReview();
   $("btn-continue-review")?.classList.toggle("hidden", !last);
-  if (last) {
-    $("continue-review-game").textContent = `${last.game.white || "White"} vs ${last.game.black || "Black"}`;
-  }
+  if (!last) return;
+  const { game } = last;
+  const chess = new Chess();
+  chess.load_pgn(game.pgn);
+  $("continue-review-board").innerHTML = miniBoardHtml(chess.fen(), game.player_color === "Black");
+  $("continue-review-white").textContent = game.white || "White";
+  $("continue-review-black").textContent = game.black || "Black";
+  const moves = Math.ceil(chess.history().length / 2);
+  $("continue-review-info").textContent =
+    [game.opening, `${moves} ${moves === 1 ? "move" : "moves"}`].filter(Boolean).join(" · ");
 }
 
 function continueLastReview() {
@@ -390,7 +409,7 @@ function handleHashRouting() {
     "#voice-commands": "/guides/voice-commands"
   };
 
-  renderContinueReview();
+  renderMobileHome();
 
   // Update active state visual indicators on header + drawer links
   document.querySelectorAll(".nav-link, .nav-drawer-link").forEach(link => {
@@ -4038,6 +4057,10 @@ function jumpToNextClass(cls, color) {
 
 function initAnalyzerExtras() {
   $("btn-continue-review")?.addEventListener("click", continueLastReview);
+  $("btn-toggle-pgn")?.addEventListener("click", e => {
+    const open = $("pgn-card").classList.toggle("open");
+    e.currentTarget.setAttribute("aria-expanded", String(open));
+  });
   $("btn-more-stats")?.addEventListener("click", e => {
     const open = $("games-analytics-row").classList.toggle("expanded");
     e.currentTarget.setAttribute("aria-expanded", String(open));
