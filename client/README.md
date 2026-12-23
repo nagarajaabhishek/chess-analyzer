@@ -17,6 +17,7 @@ This folder (`client/`) is the Analyzer product. The phone Voice bot lives in `.
 | Win%-based accuracy + Brilliant / Great / Miss | No — `static/js/review-math.js` |
 | Live eval / multi-PV on the board | No — same WASM worker |
 | iOS Capacitor wrapper | No — ships `static/` as the web assets |
+| Android Capacitor wrapper | No — same `static/` assets |
 | Phone auth, voice call UI, challenge SMS, saved cloud games | Yes — `../server/` (ignore while building Analyzer) |
 
 If Flask is not running, the app sets `useLocalWasm = true` and stays fully usable for analysis.
@@ -98,6 +99,7 @@ client/
 │   ├── pieces/
 │   └── pages/
 ├── ios/                    # Capacitor iOS project
+├── android/                # Capacitor Android project
 ├── capacitor.config.json   # webDir = "static"
 └── package.json
 ```
@@ -146,6 +148,46 @@ npx cap open ios
 - `webDir` is `static`
 - After HTML/JS/CSS or engine copy: `npx cap sync ios` before Xcode build
 - Bundle ID must stay `com.abhisheknagaraja.chesslens`
+
+---
+
+## Android (Capacitor)
+
+Needs JDK 21 and the Android SDK (platform 36, build-tools 36.0.0). Android Studio includes both. Without it:
+
+```bash
+brew install openjdk@21
+# Command-line tools: https://developer.android.com/studio#command-line-tools-only
+# unzip to ~/Library/Android/sdk/cmdline-tools/latest, then:
+export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
+export ANDROID_HOME=~/Library/Android/sdk
+export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
+sdkmanager "platform-tools" "emulator" "platforms;android-36" "build-tools;36.0.0" "system-images;android-36;google_apis;arm64-v8a"
+avdmanager create avd -n ChessNow_Small -k "system-images;android-36;google_apis;arm64-v8a" -d small_phone
+```
+
+Build and run (from `client/`, with the exports above):
+
+```bash
+npm install
+npx cap sync android          # after every HTML/JS/CSS change
+emulator -avd ChessNow_Small &
+cd android && ./gradlew installDebug
+adb shell am start -n com.abhisheknagaraja.chesslens/.MainActivity
+```
+
+**Board drawn in misplaced strips in the emulator?** That is the emulator's graphics driver, not the app (seen with emulator 37.3 on Apple silicon). Turn off GPU rasterization in the emulator's WebView, then restart the app:
+
+```bash
+adb shell "echo '_ --disable-gpu-rasterization' > /data/local/tmp/webview-command-line"
+```
+
+How Android differs from iPhone:
+
+- **Application ID:** `com.abhisheknagaraja.chesslens`, permanent after the first Play Store upload. The visible name is ChessNow.
+- **Saved games** are in the app's private storage (`files/games/*.pgn`), so no storage permission is needed. They are not visible in a file manager, are left out of Google's cloud backup, and are **deleted on uninstall**. Export to keep them.
+- **Back button and gesture:** `static/js/android-back.js` closes open sheets, then goes up one screen; only the home screen leaves the app. A new screen or sheet that needs its own Back behaviour goes there.
+- **Launcher icon and splash** are made from the iOS app icon. Update `android/app/src/main/res/mipmap-*` if that icon changes.
 
 ---
 

@@ -15,11 +15,15 @@ window.ClubGames = (() => {
 
   // ── Storage ─────────────────────────────────────────
   // One PGN file per game: in the app's Documents folder on iPhone (visible in the
-  // Files app), in localStorage in a browser.
+  // Files app), in the app's private storage on Android (no permission needed, removed
+  // on uninstall), in localStorage in a browser.
   const nativePlugin = name =>
     window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.[name] : null;
   const files = () => nativePlugin("Filesystem");
-  const fileOptions = id => ({ path: `${FOLDER}/${id}.pgn`, directory: "DOCUMENTS" });
+  const onAndroid = () => window.Capacitor?.getPlatform?.() === "android";
+  // On Android "DOCUMENTS" would be shared storage, which needs broad permissions
+  const directory = () => (onAndroid() ? "DATA" : "DOCUMENTS");
+  const fileOptions = id => ({ path: `${FOLDER}/${id}.pgn`, directory: directory() });
 
   const store = {
     async write(id, text) {
@@ -42,8 +46,8 @@ window.ClubGames = (() => {
         return Object.keys(localStorage)
           .filter(k => k.startsWith(WEB_PREFIX)).map(k => k.slice(WEB_PREFIX.length));
       }
-      await files().mkdir({ path: FOLDER, directory: "DOCUMENTS", recursive: true }).catch(() => {}); // already there
-      const { files: found } = await files().readdir({ path: FOLDER, directory: "DOCUMENTS" });
+      await files().mkdir({ path: FOLDER, directory: directory(), recursive: true }).catch(() => {}); // already there
+      const { files: found } = await files().readdir({ path: FOLDER, directory: directory() });
       return found.map(f => f.name || f).filter(n => n.endsWith(".pgn")).map(n => n.slice(0, -4));
     },
   };
@@ -372,8 +376,9 @@ window.ClubGames = (() => {
     showView("view-my-games");
     window.scrollTo(0, 0);
     await saving;
-    $("my-games-where").textContent = files()
-      ? "Saved on this iPhone. Also in the Files app under On My iPhone, ChessNow, games."
+    $("my-games-where").textContent = files() && onAndroid()
+      ? "Saved only on this phone, inside ChessNow. Uninstalling the app deletes them, so export the games you want to keep."
+      : files() ? "Saved on this iPhone. Also in the Files app under On My iPhone, ChessNow, games."
       : "Saved in this browser on this device. Clearing site data deletes them.";
     try {
       const ids = await store.ids();
