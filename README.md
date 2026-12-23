@@ -1,19 +1,28 @@
 # ChessNow
 
-**Primary focus right now: ChessNow Analyzer** (`client/`) — local-first game analysis with Stockfish in the browser / iOS app.
+**Free chess analysis that stays on your device.** Review your games with Stockfish, record the ones you play at the club, and keep them all on your own phone or computer. No account, no cloud, no paywall.
 
-Voice telephony (`server/`) stays in this monorepo but is **secondary** until Analyzer is a solid, shippable product.
+- **Free, local analysis:** Stockfish 19 runs on your device, so your games aren't uploaded to be analysed.
+- **Free, local storage:** games you record are saved only on your device. Export them as PGN whenever you like.
+- **Record now, analyse later:** enter a club game with the engine off, then turn analysis on when you're ready.
+- **Try your own ideas:** play any variation and see its score, its rating and how it compares with the move in the game.
+- **Bring your games:** load them by Chess.com username, or paste or upload a PGN.
 
-| Product | Path | Status |
-|---------|------|--------|
-| **ChessNow Analyzer** | [`client/`](client/) | **Active focus** — web + Capacitor iOS |
-| ChessNow Voice | [`server/`](server/) | Frozen / later — Twilio phone chess |
+## Where it runs
 
-The product name is always **ChessNow**. The iOS bundle ID, `com.abhisheknagaraja.chesslens`, is permanent and must never change.
+| Platform | Status |
+|----------|--------|
+| Web | Run it locally with the steps below |
+| iPhone | Build it with Xcode. Not on the App Store yet |
+| Android | App in development |
+
+## What does use the internet
+
+Analysis and saved games stay on your device. Loading games by username contacts Chess.com, and the pages load fonts and some images from other websites. The optional voice chess service, including its phone sign-in, uses a server.
 
 ---
 
-## Analyzer — start here
+## Get started
 
 Full setup, checklists, and iOS notes:
 
@@ -33,6 +42,10 @@ Open http://localhost:5173 — enter a Chess.com username, analyse with WebAssem
 ---
 
 ## Repo map
+
+ChessNow Analyzer (`client/`) is the active focus. ChessNow Voice (`server/`), chess by phone call, is secondary for now.
+
+The product name is always **ChessNow**. The iOS bundle ID, `com.abhisheknagaraja.chesslens`, is permanent and must never change.
 
 ```text
 client/          Analyzer UI, Stockfish WASM, Capacitor iOS
