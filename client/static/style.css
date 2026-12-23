@@ -3067,6 +3067,18 @@ button.engine-line-clickable:focus-visible {
     padding: 3px 6px;
     border-radius: 4px;
   }
+  /* An explored line: its own indented rows, so the game around it stays readable */
+  .mobile-variation {
+    display: flex;
+    flex-wrap: wrap;
+    flex: 1 1 100%;
+    gap: 2px 6px;
+    margin-left: 6px;
+    padding: 2px 0 2px 6px;
+    border-left: 3px solid var(--accent);
+    background: rgba(0, 0, 0, 0.25);
+    border-radius: 0 6px 6px 0;
+  }
   .mobile-move-item.active {
     color: var(--text) !important;
     background: var(--border-2);

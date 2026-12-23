@@ -23,7 +23,6 @@ const state = {
   liveEvalLines: [],
   // Variation navigation
   currentVariationPath: [],
-  lastRenderedPathStr: null,
   showBestArrow: true,  // show best-move arrow on mistakes by default
   fromCache: false,
   forceReanalyze: false,
@@ -371,10 +370,7 @@ async function loadDynamicContent(path) {
       const p = mainContent.querySelector("main > p");
       if (p) p.remove();
       
-      // Update all brand text to ChessNow inside the parsed HTML
-      let contentHtml = mainContent.innerHTML;
-      contentHtml = contentHtml.replace(/ChessLens/g, "ChessNow");
-      contentBody.innerHTML = contentHtml;
+      contentBody.innerHTML = mainContent.innerHTML;
       
       // Update links inside the dynamically loaded content to also intercept them!
       contentBody.querySelectorAll("a[href]").forEach(link => {
@@ -2187,18 +2183,13 @@ function goToMainLineMove(idx) {
 }
 
 function markActiveMove() {
-  // Update active move in list — match by path equality
+  // Update active move in both lists — match by path equality
   const currentPathStr = JSON.stringify(state.currentVariationPath || []);
-  document.querySelectorAll(".move-cell").forEach(el => {
+  document.querySelectorAll(".move-cell, .mobile-move-item").forEach(el => {
     const elIdx = parseInt(el.dataset.idx);
     const elPathStr = el.dataset.path || "[]";
     const isActive = (elIdx === state.moveIndex && elPathStr === currentPathStr);
     el.classList.toggle("active", isActive);
-  });
-
-  // Update active move in mobile horizontal list
-  document.querySelectorAll(".mobile-move-item").forEach(el => {
-    el.classList.toggle("active", parseInt(el.dataset.idx) === state.moveIndex);
   });
 
   // Auto-scroll moves wrapper to keep the active item visible in the scroll container
@@ -2279,7 +2270,6 @@ function goToMove(idx) {
     fen = move.fen;
   }
 
-  const currentPathStr = JSON.stringify(state.currentVariationPath || []);
   markActiveMove();
 
   // Update Coach Speech bubble
@@ -2288,12 +2278,6 @@ function goToMove(idx) {
 
   // Move the cursor on the win-probability chart
   if (state.chart) state.chart.update("none");
-
-  // If path changed, rebuild the horizontal mobile moves bar (keeping it clean and preserving scroll on regular steps)
-  if (state.lastRenderedPathStr !== currentPathStr) {
-    state.lastRenderedPathStr = currentPathStr;
-    renderMobileMoveList(getActiveMoves());
-  }
 
   // Draw game review arrows (played move and/or dashed best recommendation)
   setTimeout(() => {
@@ -3029,44 +3013,63 @@ function renderMoveList(moves) {
   // Render main line moves at root level (path is [])
   renderMovesRange(moves, list, []);
 
-  // Render horizontal mobile moves navigation bar in sync
-  renderMobileMoveList(getActiveMoves());
+  // Keep the phone list in sync
+  renderMobileMoveList();
 }
 
-function renderMobileMoveList(moves) {
+/** Phone move list: the whole game, with explored lines indented where they branch off. */
+function renderMobileMoveList() {
   const list = $("mobile-moves-list");
   if (!list) return;
   list.innerHTML = "";
 
-  moves.forEach((move, idx) => {
-    const item = document.createElement("div");
-    item.className = "mobile-move-item";
-    item.dataset.idx = idx;
-
-    const numSpan = document.createElement("span");
-    numSpan.className = "mobile-move-num";
-    if (move.color === "white") {
-      numSpan.textContent = move.move_num + ".";
-    } else {
-      numSpan.textContent = move.move_num + "...";
-    }
-    item.appendChild(numSpan);
-
-    const sanSpan = document.createElement("span");
-    sanSpan.innerHTML = formatSanWithSymbol(move.san);
-    item.appendChild(sanSpan);
-
-    // Emoji marker after the move (same set as the desktop list; routine ones dimmed)
-    const shownCls = displayCls(move);
-    if (CLS[shownCls]) {
-      const mark = makeClsMark(shownCls);
-      if (QUIET_CLS.has(shownCls)) mark.classList.add("cls-mark--quiet");
-      item.appendChild(mark);
-    }
-
-    item.addEventListener("click", () => goToMove(idx));
-    list.appendChild(item);
+  const addLine = (varMoves, parent, path) => {
+    if (!varMoves?.length) return;
+    const block = document.createElement("div");
+    block.className = "mobile-variation";
+    addMoves(varMoves, block, path);
+    parent.appendChild(block);
+  };
+  const addMoves = (moves, parent, path) => moves.forEach((move, idx) => {
+    parent.appendChild(makeMobileMoveItem(move, idx, path));
+    (move.variations || []).forEach((varMoves, varIdx) =>
+      addLine(varMoves, parent, [...path, { moveIdx: idx, varIdx }]));
   });
+
+  (state.result?.root_variations || []).forEach((varMoves, varIdx) =>
+    addLine(varMoves, list, [{ moveIdx: -1, varIdx, root: true }]));
+  addMoves(state.result?.moves || [], list, []);
+}
+
+function makeMobileMoveItem(move, idx, path) {
+  const item = document.createElement("div");
+  item.className = "mobile-move-item";
+  item.dataset.idx = idx;
+  item.dataset.path = JSON.stringify(path);
+
+  const numSpan = document.createElement("span");
+  numSpan.className = "mobile-move-num";
+  numSpan.textContent = move.move_num + (move.color === "white" ? "." : "...");
+  item.appendChild(numSpan);
+
+  const sanSpan = document.createElement("span");
+  sanSpan.innerHTML = formatSanWithSymbol(move.san);
+  item.appendChild(sanSpan);
+
+  // Emoji marker after the move (same set as the desktop list; routine ones dimmed)
+  const shownCls = displayCls(move);
+  if (CLS[shownCls]) {
+    const mark = makeClsMark(shownCls);
+    if (QUIET_CLS.has(shownCls)) mark.classList.add("cls-mark--quiet");
+    item.appendChild(mark);
+  }
+
+  item.addEventListener("click", () => {
+    state.currentVariationPath = path;
+    $("btn-main-line").classList.toggle("hidden", !path.length);
+    goToMove(idx);
+  });
+  return item;
 }
 
 // Emoji marker for a move classification, labelled for screen readers

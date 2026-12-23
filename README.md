@@ -9,7 +9,7 @@ Voice telephony (`server/`) stays in this monorepo but is **secondary** until An
 | **ChessNow Analyzer** | [`client/`](client/) | **Active focus** — web + Capacitor iOS |
 | ChessNow Voice | [`server/`](server/) | Frozen / later — Twilio phone chess |
 
-Official product name: **ChessNow**. Do not reintroduce “ChessLens” or “Voice Chessbot” in user-facing copy. Exception: iOS bundle ID `com.abhisheknagaraja.chesslens` must never change.
+The product name is always **ChessNow**. The iOS bundle ID, `com.abhisheknagaraja.chesslens`, is permanent and must never change.
 
 ---
 
