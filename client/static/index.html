@@ -3,26 +3,26 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"/>
-  <title>ChessNow — Free, Open Source Local Chess Analysis</title>
-  <meta name="description" content="Free, open source chess analysis that runs locally on your own device with Stockfish 19. Record club games, import from Chess.com or PGN, or try playing by voice, now in development. No account needed."/>
+  <title>ChessNow — Local, Private and Free Chess Analysis</title>
+  <meta name="description" content="Local, private and free chess analysis. Stockfish 19 runs on your iPhone, Android phone or computer, and your games are saved there too. Open source, with no account and no cloud."/>
   <meta name="keywords" content="open source chess analysis, local chess analysis, analyze chess games locally, free chess analysis, ChessNow, record chess games, chess scoresheet, club chess, over-the-board chess, chess game review, chess analysis, Stockfish 19, Chess.com game analysis, PGN viewer, PGN export, chess variations, play chess by phone, blindfold chess, accessible chess"/>
 
   <!-- Open Graph / Facebook -->
   <meta property="og:type" content="website"/>
   <meta property="og:site_name" content="ChessNow"/>
   <meta property="og:url" content="https://chessnow.app/"/>
-  <meta property="og:title" content="ChessNow — Free, Open Source Local Chess Analysis"/>
-  <meta property="og:description" content="Free, open source chess analysis that runs locally on your own device with Stockfish 19. Record club games, import from Chess.com or PGN, or try playing by voice, now in development. No account needed."/>
+  <meta property="og:title" content="ChessNow — Local, Private and Free Chess Analysis"/>
+  <meta property="og:description" content="Local, private and free chess analysis. Stockfish 19 runs on your iPhone, Android phone or computer, and your games are saved there too. Open source, with no account and no cloud."/>
   <meta property="og:image" content="https://chessnow.app/og-image.png"/>
   <meta property="og:image:width" content="1200"/>
   <meta property="og:image:height" content="630"/>
-  <meta property="og:image:alt" content="ChessNow: analyze your chess games locally, for free, beside a reviewed game."/>
+  <meta property="og:image:alt" content="ChessNow: local, private and free chess analysis, beside a reviewed game."/>
 
   <!-- Twitter -->
   <meta property="twitter:card" content="summary_large_image"/>
   <meta property="twitter:url" content="https://chessnow.app/"/>
-  <meta property="twitter:title" content="ChessNow — Free, Open Source Local Chess Analysis"/>
-  <meta property="twitter:description" content="Free, open source chess analysis that runs locally on your own device with Stockfish 19. Record club games, import from Chess.com or PGN, or try playing by voice, now in development. No account needed."/>
+  <meta property="twitter:title" content="ChessNow — Local, Private and Free Chess Analysis"/>
+  <meta property="twitter:description" content="Local, private and free chess analysis. Stockfish 19 runs on your iPhone, Android phone or computer, and your games are saved there too. Open source, with no account and no cloud."/>
   <meta property="twitter:image" content="https://chessnow.app/og-image.png"/>
 
   <!-- JSON-LD Structured Data for WebApplication -->
@@ -39,7 +39,7 @@
       "alternativeText",
       "structuralNavigation"
     ],
-    "description": "Free, open source chess analysis that runs locally on your own device with Stockfish 19. Record club games, import from Chess.com or PGN, or try playing by voice, now in development. No account needed.",
+    "description": "Local, private and free chess analysis. Stockfish 19 runs on your iPhone, Android phone or computer, and your games are saved there too. Open source, with no account and no cloud.",
     "featureList": [
       "Play chess by voice over a phone call",
       "Record over-the-board games with the engine off",
@@ -59,6 +59,30 @@
     "@context": "https://schema.org",
     "@type": "FAQPage",
     "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Are my games shared with anyone or stored in a cloud?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. The games you record and the analysis of your games stay on your device. There is no account and no cloud copy."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What does use the internet?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Importing from Chess.com sends the username you enter to Chess.com. When you review an imported or pasted game, the two player names are looked up there to show their flags. Names in games you record are never sent. Voice play, phone sign-in and games with friends use the ChessNow server. The website also loads fonts and some images from other sites, and counts taps on the call button without recording who tapped."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is ChessNow really free?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Analysis runs on your own device and your games are stored there, so both are free with no limit on how many games you review. ChessNow is open source under GPL-3.0, and the code is on GitHub."
+        }
+      },
       {
         "@type": "Question",
         "name": "How do I record a club game?",
@@ -101,10 +125,10 @@
       },
       {
         "@type": "Question",
-        "name": "Is there an iPhone or Android app?",
+        "name": "Does it work on iPhone and Android?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Not in the App Store or Google Play. ChessNow works in the browser on both. The code is on GitHub, and you can build the iPhone app from it with Xcode."
+          "text": "Yes, in your phone's browser. It isn't in the App Store or Google Play. The code is on GitHub, and you can build the iPhone app from it with Xcode."
         }
       },
       {
@@ -405,8 +429,8 @@
     <div class="hero-glow"></div>
     <div class="hero-layout">
       <div class="hero-content">
-        <h1 class="hero-title">Analyze your chess games locally, for free.</h1>
-        <p class="hero-sub">ChessNow is free and open source. Stockfish 19 runs on your own device, so your analysis stays there. Prefer to play without a board? Call Thara and play chess by voice, now in development.</p>
+        <h1 class="hero-title">Local, private and free chess analysis</h1>
+        <p class="hero-sub">Your games and analysis stay on your device. Stockfish 19 runs there, the games you record are saved there, and it's all open source. Prefer to play without a board? Call Thara and play chess by voice, now in development.</p>
         <div class="hero-buttons">
           <a href="#section-analysis" class="btn btn-primary">Analyze locally</a>
           <a href="#section-how-it-works" class="btn btn-secondary">Play by voice</a>
@@ -419,13 +443,38 @@
     </div>
   </section>
 
-  <!-- 2. FACTS -->
-  <section class="trust-strip">
-    <div class="trust-strip-inner">
-      <span class="trust-item">Free local analysis</span>
-      <span class="trust-item">No account</span>
-      <span class="trust-item">Open source</span>
-      <span class="trust-item">Chess by voice, in development</span>
+  <!-- 2. LOCAL, PRIVATE, FREE -->
+  <section class="home-features" id="section-local">
+    <div class="landing-wide">
+      <div class="landing-lead">
+        <h2 class="section-title">Your games and analysis stay on your device</h2>
+        <p>There is no account to create and no cloud copy of your games.</p>
+      </div>
+      <ul class="local-points">
+        <li><h3>Free local analysis</h3><p>Stockfish 19 reviews every move using your device's own processor. Review as many games as you like.</p></li>
+        <li><h3>Free local storage</h3><p>Games you record are saved on your device after every move. Export them as PGN whenever you want a backup.</p></li>
+        <li><h3>On iPhone and Android</h3><p>Open ChessNow in your phone's browser, or use it on a computer. It is open source, so anyone can check how it works.</p></li>
+      </ul>
+      <div class="local-grid">
+        <div>
+          <h3>Stays on your device</h3>
+          <ul>
+            <li>Stockfish and all of its analysis</li>
+            <li>Games you record</li>
+            <li>Your reviews, ratings and variations</li>
+            <li>The moves in PGNs you paste or upload</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Uses the internet</h3>
+          <ul>
+            <li>Opening the website, which loads fonts and some images from other sites</li>
+            <li>Importing from Chess.com, which looks up the username you enter</li>
+            <li>Player flags in imported and pasted games, which look up the two names on Chess.com</li>
+            <li>Playing by voice, signing in by phone and games with friends, which use our server</li>
+          </ul>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -434,7 +483,7 @@
     <div class="landing-wide">
       <div class="landing-lead">
         <h2 class="section-title">Local analysis that explains your game</h2>
-        <p>ChessNow reviews every move on your phone or computer, using its own processor. It is open source, and free with no account and no limit on how many games you review.</p>
+        <p>ChessNow doesn't only mark a move as wrong. It shows what was better, how much it mattered, and what happens if you play something else.</p>
       </div>
       <div class="review-grid">
         <figure class="landing-shot">
@@ -470,37 +519,8 @@
     </div>
   </section>
 
-  <!-- WHAT LOCAL MEANS -->
-  <section class="home-features" id="section-local">
-    <div class="landing-wide">
-      <div class="landing-lead">
-        <h2 class="section-title">What "locally" means</h2>
-        <p>The chess work happens on your device. These are the parts that do, and don't, need the internet.</p>
-      </div>
-      <div class="local-grid">
-        <div>
-          <h3>Stays on your device</h3>
-          <ul>
-            <li>Stockfish and all of its analysis</li>
-            <li>Games you record</li>
-            <li>Your reviews, ratings and variations</li>
-            <li>PGNs you paste or upload</li>
-          </ul>
-        </div>
-        <div>
-          <h3>Uses the internet</h3>
-          <ul>
-            <li>Opening the website</li>
-            <li>Loading a player's public games from Chess.com</li>
-            <li>Playing by voice, which goes through our server</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
-
   <!-- 4. VOICE (main product 2) -->
-  <section class="home-use-cases" id="section-how-it-works">
+  <section class="home-features" id="section-how-it-works">
     <div class="landing-row">
       <div class="landing-copy">
         <p class="landing-tag">In development</p>
@@ -540,7 +560,7 @@
   </section>
 
   <!-- 5. CLUB GAMES -->
-  <section class="home-features" id="section-club-games">
+  <section class="home-use-cases" id="section-club-games">
     <div class="landing-row">
       <div class="landing-copy">
         <h2 class="section-title">A scoresheet that saves itself</h2>
@@ -1257,7 +1277,7 @@
     </div>
     <div>
       <h2>About ChessNow</h2>
-      <p class="page-sub">Free, open source chess analysis on your own device, and chess you can play by voice</p>
+      <p class="page-sub">Local, private and free chess analysis, and chess you can play by voice</p>
     </div>
   </div>
 

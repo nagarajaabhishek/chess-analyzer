@@ -12,21 +12,21 @@ Written 2026-12-23. Covers the landing sections of `#view-home` in `client/stati
 
 | # | Section | Says | Buttons |
 |---|---|---|---|
-| 1 | Hero | Analyze your chess games locally, for free. Open source. Voice in development | Analyze locally, Play by voice; text links to Record a game and My games |
-| 2 | Facts strip | Free local analysis, no account, open source, voice in development | |
+| 1 | Hero | Local, private and free chess analysis. Open source. Voice in development | Analyze locally, Play by voice; text links to Record a game and My games |
+| 2 | Your games and analysis stay on your device | Free local analysis, free local storage, iPhone and Android, then what stays and what uses the internet | |
 | 3 | Local analysis | Summary and variation screenshots, what each rating means, four steps from import to export | Analyze a game |
-| 4 | What "locally" means | What stays on the device and what uses the internet | |
-| 5 | Voice | In development. An example exchange in the server's own wording. Phone number unchanged | Existing call link and web lobby |
-| 6 | Club games | Engine off while recording, saved after every move | Record a game, My games |
-| 7 | Analyzer forms | Existing `#section-analysis`, not changed | |
-| 8 | Use it on any device | Browser on phones and computers, no store version, source on GitHub | Start in this browser, View on GitHub |
-| 9 | Common questions | Four short answers | All questions |
-| 10 | Live phone games | Existing feed, not changed | |
+| 4 | Voice | In development. An example exchange in the server's own wording. Phone number unchanged | Existing call link and web lobby |
+| 5 | Club games | Engine off while recording, saved after every move | Record a game, My games |
+| 6 | Analyzer forms | Existing `#section-analysis`, not changed | |
+| 7 | Use it on any device | Browser on phones and computers, no store version, source on GitHub | Start in this browser, View on GitHub |
+| 8 | Common questions | Four short answers | All questions |
+| 9 | Live phone games | Existing feed, not changed | |
 
 The menu has no FAQ link; the footer and the questions section link to it. The Play Lobby carries an "Under construction" banner at every width.
 
 ## Rules for the copy
 
+- Main message: local, private and free. Tie it to analysis and saved games. Never write that nothing leaves the device: Chess.com import, voice, fonts and images do use the internet.
 - Say only what was tried in the app or read in the code.
 - Say plainly that recorded games live in this browser only, and that clearing site data deletes them.
 - No App Store badge, user counts, ratings or testimonials.

@@ -688,6 +688,10 @@ body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
 .landing-steps p,
 .get-grid p { margin-top: 8px; font-size: 15px; line-height: 1.6; color: var(--text-2); }
 
+.local-points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; margin-bottom: 48px; list-style: none; }
+.local-points li { padding-top: 18px; border-top: 2px solid var(--accent); }
+.local-points h3 { font-size: 22px; }
+.local-points p { margin-top: 8px; font-size: 16px; line-height: 1.6; color: var(--text-2); }
 .local-grid,
 .get-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
 .local-grid > div,
@@ -4371,32 +4375,6 @@ input:focus-visible, button:focus-visible, a:focus-visible, [role="button"]:focu
   outline-offset: 2px !important;
 }
 
-/* ── TRUST STRIP STYLING ── */
-.trust-strip {
-  background: rgba(28, 20, 12, 0.6);
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  padding: 16px 0;
-  text-align: center;
-  backdrop-filter: blur(8px);
-}
-.trust-strip-inner {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 20px;
-  flex-wrap: wrap;
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 0 20px;
-}
-.trust-item {
-  color: var(--text-2);
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.5px;
-}
-
 /* ── STATIC CONTENT PAGES STYLING ── */
 .content-page-body {
   background-color: var(--bg);
@@ -4543,10 +4521,6 @@ input:focus-visible, button:focus-visible, a:focus-visible, [role="button"]:focu
 }
 
 @media (max-width: 768px) {
-  .trust-strip-inner {
-    flex-direction: column;
-    gap: 8px;
-  }
   .content-container {
     margin-top: 90px;
   }
