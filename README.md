@@ -54,4 +54,6 @@ pip install -r requirements.txt
 python3 app.py   # port 5174; loads env from server/.env
 ```
 
+**Signing in without Twilio:** put `ALLOW_MOCK_AUTH=true` in `server/.env`. The code is then printed in the server console, and `123456` also works. It is off unless you set it, and ignored when `ENV` or `FLASK_ENV` is `production` or when Twilio is fully configured. Never set it on a public server: it lets anyone sign in as any phone number.
+
 Requires Twilio (and related) secrets — never commit `.env`. Prefer keeping Voice deploys and secrets off any Analyzer static / App Store pipeline.

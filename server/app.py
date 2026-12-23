@@ -873,6 +873,20 @@ def token_required(view_func):
     return wrapper
 
 
+def _mock_auth_allowed():
+    """Whether local mock sign-in is on: the code goes to the console and "123456" is accepted.
+
+    That lets anyone sign in as any phone number, so it needs an explicit
+    ALLOW_MOCK_AUTH=true and never applies on a production server or when Twilio
+    can send real codes. A missing Twilio setting alone must not turn it on.
+    """
+    if all([TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER]):
+        return False
+    if "production" in (os.environ.get("ENV"), os.environ.get("FLASK_ENV")):
+        return False
+    return os.environ.get("ALLOW_MOCK_AUTH", "").strip().lower() == "true"
+
+
 @app.route("/api/auth", methods=["POST"])
 def auth_phone():
     try:
@@ -903,16 +917,14 @@ def auth_phone():
 
         # Check if Twilio settings are configured
         is_mock = not all([TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER])
-        
-        # Explicit opt-in validation for mock bypass
-        is_prod = os.environ.get("FLASK_ENV") == "production" or os.environ.get("ENV") == "production" or not is_mock
-        allow_mock = os.environ.get("ALLOW_MOCK_AUTH", "false" if is_prod else "true").lower() == "true"
-        
+        allow_mock = _mock_auth_allowed()
+
         if is_mock:
             if allow_mock:
                 print(f"\n[MOCK OTP] 🔑 Verification code for {phone_clean} is: {otp_code}\n")
             else:
-                print(f"\n[BLOCKED] 🚨 Attempted to use mock auth but ALLOW_MOCK_AUTH is disabled on this environment.\n")
+                print("\n[BLOCKED] 🚨 Twilio is not fully configured, so no code can be sent. "
+                      "For local development set ALLOW_MOCK_AUTH=true in server/.env.\n")
                 return jsonify({"error": "SMS gateway credentials missing."}), 500
         else:
             # Send real SMS verification code via Twilio API
@@ -959,13 +971,8 @@ def auth_verify():
         # Enforce rate limit (max 3 verification attempts)
         otp_data["attempts"] += 1
 
-        # Allow '123456' as a universal mock bypass if mock mode is active
-        is_mock = not all([TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER])
-        is_prod = os.environ.get("FLASK_ENV") == "production" or os.environ.get("ENV") == "production" or not is_mock
-        allow_mock = os.environ.get("ALLOW_MOCK_AUTH", "false" if is_prod else "true").lower() == "true"
-
         expected_code = otp_data["code"]
-        is_valid = (expected_code == code) or (is_mock and allow_mock and code == "123456")
+        is_valid = (expected_code == code) or (_mock_auth_allowed() and code == "123456")
 
         if not is_valid:
             # Let user try again up to the limit
