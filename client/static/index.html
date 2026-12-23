@@ -238,6 +238,7 @@
         <a href="#home" class="nav-link">Home</a>
         <a href="#play" class="nav-link">Play Lobby</a>
         <a href="#analysis" class="nav-link">Analyze</a>
+        <a href="#my-games" class="nav-link">My Games</a>
         <a href="#faq" class="nav-link">FAQ</a>
         <a href="#voice-commands" class="nav-link">Voice Guide</a>
         <a href="#about" class="nav-link">About</a>
@@ -264,6 +265,7 @@
     <a href="#home" class="nav-drawer-link">Home</a>
     <a href="#play" class="nav-drawer-link">Play Lobby</a>
     <a href="#analysis" class="nav-drawer-link">Analyze</a>
+    <a href="#my-games" class="nav-drawer-link">My Games</a>
     <a href="#faq" class="nav-drawer-link">FAQ</a>
     <a href="#voice-commands" class="nav-drawer-link">Voice Guide</a>
     <a href="#about" class="nav-drawer-link">About</a>
@@ -273,6 +275,40 @@
 <main id="main-content">
 <!-- ── VIEW: HOME ── -->
 <div id="view-home" class="view active">
+
+  <!-- Phones get this app-style home; the landing sections below are hidden there by CSS.
+       The analyzer cards (#section-analysis) are shared by both. -->
+  <section class="mobile-home">
+    <div class="mobile-home-brand">
+      <span class="logo-icon" aria-hidden="true">♟</span>
+      <span class="logo-text">ChessNow</span>
+    </div>
+    <h1 class="mobile-home-title">Record and analyze</h1>
+    <button type="button" id="btn-home-record" class="mobile-home-card">
+      <span class="mobile-home-card-icon" aria-hidden="true">✍️</span>
+      <span class="mobile-home-card-text">
+        <strong>Record a game</strong>
+        <span>Engine stays off until you turn it on</span>
+      </span>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+    <a href="#my-games" class="mobile-home-card">
+      <span class="mobile-home-card-icon" aria-hidden="true">📂</span>
+      <span class="mobile-home-card-text">
+        <strong>My games</strong>
+        <span>Games you recorded on this device</span>
+      </span>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+    </a>
+    <button type="button" id="btn-continue-review" class="mobile-home-card hidden">
+      <span class="mobile-home-card-icon" aria-hidden="true">♞</span>
+      <span class="mobile-home-card-text">
+        <strong>Continue last review</strong>
+        <span id="continue-review-game"></span>
+      </span>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+  </section>
   
   <!-- 1. HERO SECTION -->
   <section class="home-hero">
@@ -467,7 +503,7 @@
             <div class="input-wrap">
               <span class="input-icon">♙</span>
               <label for="username-input" class="sr-only">Chess.com username</label>
-              <input id="username-input" type="text" placeholder="Chess.com username" autocomplete="username" spellcheck="false"/>
+              <input id="username-input" type="text" placeholder="Chess.com username" autocomplete="username" autocapitalize="none" autocorrect="off" enterkeyhint="go" spellcheck="false"/>
             </div>
             <button id="load-btn" class="btn btn-primary">
               <span class="btn-text">Load Games</span>
@@ -498,6 +534,17 @@
       
       <div id="sf-status" class="sf-badge hidden"></div>
     </div>
+  </section>
+
+  <section class="mobile-home mobile-home--call">
+    <a href="tel:+14243776693" class="mobile-home-card">
+      <span class="mobile-home-card-icon" aria-hidden="true">📞</span>
+      <span class="mobile-home-card-text">
+        <strong>Call Thara and play by voice</strong>
+        <span>+1 (424) 377-6693</span>
+      </span>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+    </a>
   </section>
 
   <!-- FOOTER -->
@@ -583,12 +630,15 @@
       <h2 id="games-title">Recent Games</h2>
       <p id="games-sub" class="page-sub"></p>
     </div>
-    <div class="mode-selector">
-      <span class="mode-label">Analysis depth</span>
-      <div class="mode-btns">
-        <button class="mode-btn" data-mode="quick">Quick</button>
-        <button class="mode-btn active" data-mode="normal">Normal</button>
-        <button class="mode-btn" data-mode="deep">Deep</button>
+    <div class="games-header-actions">
+      <button type="button" id="btn-refresh-games" class="btn-ghost btn-small" title="Reload from Chess.com">Refresh</button>
+      <div class="mode-selector">
+        <span class="mode-label">Analysis depth</span>
+        <div class="mode-btns">
+          <button class="mode-btn" data-mode="quick">Quick</button>
+          <button class="mode-btn active" data-mode="normal">Normal</button>
+          <button class="mode-btn" data-mode="deep">Deep</button>
+        </div>
       </div>
     </div>
   </div>
@@ -617,12 +667,42 @@
       </div>
     </div>
 
+    <button type="button" id="btn-more-stats" class="btn-more-stats" aria-expanded="false" aria-controls="games-analytics-row">More stats</button>
+    <div class="games-analytics-row" id="games-analytics-row">
+      <div class="kpi-card analytics-card">
+        <div class="kpi-title">As White / Black</div>
+        <div id="kpi-color" class="kpi-value kpi-value-sm">—</div>
+      </div>
+      <div class="kpi-card analytics-card">
+        <div class="kpi-title">Avg Accuracy</div>
+        <div id="kpi-accuracy" class="kpi-value kpi-value-sm">—</div>
+        <div id="kpi-accuracy-hint" class="kpi-hint"></div>
+      </div>
+      <div class="kpi-card analytics-card">
+        <div class="kpi-title">Rating Change</div>
+        <div id="kpi-rating-delta" class="kpi-value kpi-value-sm">—</div>
+      </div>
+      <div class="kpi-card analytics-card">
+        <div class="kpi-title">Top Opening</div>
+        <div id="kpi-opening" class="kpi-value kpi-value-sm kpi-value-wrap">—</div>
+      </div>
+      <div class="kpi-card analytics-card">
+        <div class="kpi-title">Time Controls</div>
+        <div id="kpi-timeclass" class="kpi-value kpi-value-sm">—</div>
+      </div>
+      <div class="kpi-card analytics-card">
+        <div class="kpi-title">How Games End</div>
+        <div id="kpi-finish" class="kpi-value kpi-value-sm">—</div>
+      </div>
+    </div>
+
     <!-- Games List Container -->
     <div class="games-list-container">
       <div class="games-list-header">
         <div>Result</div>
         <div>Opponent</div>
         <div>Opening</div>
+        <div>Accuracy</div>
         <div>Time Control</div>
         <div>Date</div>
         <div>Action</div>
@@ -643,6 +723,77 @@
 </div>
 
 <!-- ═══════════════════════════════════════════
+     VIEW: MY GAMES (recorded on this device)
+     ═══════════════════════════════════════════ -->
+<div id="view-my-games" class="view hidden">
+  <div class="club-page">
+    <div class="club-head">
+      <h2>My games</h2>
+      <button type="button" id="my-games-new" class="btn btn-primary btn-small">New game</button>
+    </div>
+    <label for="my-games-search" class="sr-only">Search games</label>
+    <input id="my-games-search" class="club-input" type="search" placeholder="Search names, events or dates" autocomplete="off"/>
+    <div id="my-games-list" class="my-games-list"></div>
+    <p id="my-games-where" class="club-note"></p>
+    <button type="button" id="my-games-export" class="btn-ghost">Export all games (PGN)</button>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════
+     VIEW: RECORD A GAME (engine off)
+     ═══════════════════════════════════════════ -->
+<div id="view-record" class="view hidden">
+  <form id="rec-form" class="club-page rec-form hidden" autocomplete="off">
+    <div class="club-head"><h2 id="rec-form-title">New game</h2></div>
+    <label>White<input id="rec-white" class="club-input" type="text" maxlength="60" placeholder="Name"/></label>
+    <label>Black<input id="rec-black" class="club-input" type="text" maxlength="60" placeholder="Name"/></label>
+    <label>Event (optional)<input id="rec-event" class="club-input" type="text" maxlength="80" placeholder="Club night"/></label>
+    <label>Date<input id="rec-date" class="club-input" type="date"/></label>
+    <div class="rec-form-actions">
+      <button type="button" id="rec-form-cancel" class="btn-ghost">Cancel</button>
+      <button type="submit" id="rec-form-submit" class="btn btn-primary">Start game</button>
+    </div>
+  </form>
+
+  <div id="rec-game" class="club-page rec-game hidden">
+    <div class="club-head">
+      <button type="button" id="rec-back" class="back-btn">My games</button>
+      <button type="button" id="rec-edit" class="btn-ghost btn-small">Edit details</button>
+    </div>
+    <div class="rec-names"><strong id="rec-title"></strong><span id="rec-sub"></span></div>
+    <div id="record-board" class="record-board"></div>
+    <div class="rec-panel">
+      <p id="rec-status" class="rec-status" aria-live="polite"></p>
+      <div id="rec-moves" class="rec-moves"></div>
+      <div class="rec-row">
+        <label>Result
+          <select id="rec-result" class="club-input">
+            <option value="*">Unfinished</option>
+            <option value="1-0">1-0 White won</option>
+            <option value="0-1">0-1 Black won</option>
+            <option value="1/2-1/2">½-½ Draw</option>
+          </select>
+        </label>
+        <button type="button" id="rec-flip" class="btn-ghost btn-small" aria-label="Flip board"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4M7 4L4 7M7 4l3 3M17 4v16M17 20l-3-3M17 20l3-3"/></svg></button>
+        <button type="button" id="rec-share" class="btn-ghost btn-small" aria-label="Export game"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M12 3L8 7M12 3l4 4M5 12v8h14v-8"/></svg></button>
+      </div>
+      <label class="rec-switch">
+        <span><strong>Analysis</strong><span>Off while you record. Turn on to review with Stockfish.</span></span>
+        <input type="checkbox" id="rec-analysis" role="switch"/>
+      </label>
+      <p id="rec-save-state" class="club-note" role="status"></p>
+      <div class="rec-dock">
+        <button type="button" class="ctrl-btn-mobile" id="rec-first" aria-label="First move"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6l-6 6 6 6M7 6v12"/></svg></button>
+        <button type="button" class="ctrl-btn-mobile" id="rec-prev" aria-label="Previous move"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <button type="button" class="ctrl-btn-mobile" id="rec-next" aria-label="Next move"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+        <button type="button" class="ctrl-btn-mobile" id="rec-last" aria-label="Last move"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l6 6-6 6M17 6v12"/></svg></button>
+        <button type="button" class="ctrl-btn-mobile rec-undo" id="rec-undo">Undo</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════
      VIEW: ANALYSIS
 ═══════════════════════════════════════════ -->
 <div id="view-analysis" class="view hidden">
@@ -654,6 +805,7 @@
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
       Back
     </button>
+    <button type="button" class="btn-ghost btn-small btn-analysis-off">Turn analysis off</button>
     <span id="meta-opening" class="meta-opening"></span>
   </div>
 
@@ -707,18 +859,6 @@
         </div>
       </div>
 
-      <!-- Mobile-only coach (desktop coach lives in the sidebar like Chess.com) -->
-      <div id="coach-panel" class="coach-panel coach-panel--mobile hidden">
-        <div class="coach-avatar">👨🏻‍💼</div>
-        <div class="coach-bubble">
-          <div class="coach-header">
-            <span id="coach-move-badge" class="coach-badge"></span>
-            <span id="coach-move-title" class="coach-title">Game Review</span>
-          </div>
-          <div id="coach-text" class="coach-text">Select a move to begin analysis.</div>
-        </div>
-      </div>
-
       <!-- Board + Eval bar wrapper -->
       <div class="board-eval-wrap">
         <div class="eval-bar-wrap">
@@ -751,21 +891,34 @@
         </div>
       </div>
 
-      <!-- Mobile Horizontal Moves Scroll Bar -->
-      <div class="mobile-navigation-row" id="mobile-nav-row">
-        <button type="button" class="ctrl-btn-mobile" id="btn-mobile-prev" aria-label="Previous move">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+      <!-- Phones: everything below the board, so the board itself never moves.
+           Best line → moves → coach → tools, with the step buttons docked. -->
+      <div class="mobile-engine-wrap">
+        <div id="mobile-engine-lines" class="engine-lines-list mobile-engine-lines" aria-label="Best lines">
+          <div class="engine-line-item empty">Loading evaluation…</div>
+        </div>
+        <button type="button" id="btn-more-lines" class="btn-more-lines" aria-label="Show more engine lines" aria-expanded="false" aria-controls="mobile-engine-lines">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
         </button>
-        <div class="mobile-moves-scroll" id="mobile-moves-list"></div>
-        <button type="button" class="ctrl-btn-mobile" id="btn-mobile-next" aria-label="Next move">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
-        </button>
+      </div>
+
+      <div class="mobile-moves-scroll" id="mobile-moves-list"></div>
+
+      <!-- Mobile-only coach (desktop coach lives in the sidebar like Chess.com) -->
+      <div id="coach-panel" class="coach-panel coach-panel--mobile hidden">
+        <div class="coach-avatar">👨🏻‍💼</div>
+        <div class="coach-bubble">
+          <div class="coach-header">
+            <span id="coach-move-badge" class="coach-badge"></span>
+            <span id="coach-move-title" class="coach-title">Game Review</span>
+          </div>
+          <div id="coach-text" class="coach-text">Select a move to begin analysis.</div>
+        </div>
       </div>
 
       <button id="btn-main-line" class="main-line-btn hidden" title="Return to main game line">↩ Back to main line</button>
 
-      <!-- Mobile Bottom Actions bar -->
-      <div class="mobile-bottom-bar" id="mobile-action-bar">
+      <div class="mobile-tools-row" id="mobile-tools-row">
         <button type="button" class="mobile-action-btn" id="btn-mobile-flip">
           <svg class="icon mobile-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4M7 4L4 7M7 4l3 3M17 4v16M17 20l-3-3M17 20l3-3"/></svg>
           <span class="mobile-action-text">Flip</span>
@@ -778,9 +931,25 @@
           <svg class="icon mobile-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h10a5 5 0 0 1 0 10H8M4 9l4-4M4 9l4 4"/></svg>
           <span class="mobile-action-text">Retry</span>
         </button>
-        <button type="button" class="mobile-action-btn btn-call" id="btn-mobile-call" title="Call the voice coach (uses cloud speech recognition, not local)">
-          <svg class="icon mobile-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>
-          <span class="mobile-action-text">Call</span>
+        <button type="button" class="mobile-action-btn btn-share-review">
+          <svg class="icon mobile-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M12 3L8 7M12 3l4 4M5 12v8h14v-8"/></svg>
+          <span class="mobile-action-text">Export</span>
+        </button>
+      </div>
+
+      <!-- Docked step buttons -->
+      <div class="mobile-bottom-bar" id="mobile-action-bar">
+        <button type="button" class="ctrl-btn-mobile" id="btn-mobile-first" aria-label="First move">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6l-6 6 6 6M7 6v12"/></svg>
+        </button>
+        <button type="button" class="ctrl-btn-mobile" id="btn-mobile-prev" aria-label="Previous move">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+        </button>
+        <button type="button" class="ctrl-btn-mobile" id="btn-mobile-next" aria-label="Next move">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+        <button type="button" class="ctrl-btn-mobile" id="btn-mobile-last" aria-label="Last move">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l6 6-6 6M17 6v12"/></svg>
         </button>
         <button type="button" class="btn-mobile-primary-next" id="btn-mobile-next-key">
           Next mistake
@@ -818,6 +987,10 @@
               <span class="mob-info-value" id="mob-info-moves">—</span>
             </div>
           </div>
+          <button type="button" class="mob-call-btn btn-call" id="btn-mobile-call" title="Call the voice coach (uses cloud speech recognition, not local)">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>
+            Call coach
+          </button>
         </div>
       </div>
     </div>
@@ -834,6 +1007,7 @@
             <div class="sidebar-header-text">
               <div class="sidebar-header-title">Game Review</div>
               <div id="meta-opening-sidebar" class="sidebar-opening"></div>
+          <button type="button" class="btn-ghost btn-small btn-analysis-off">Turn analysis off</button>
             </div>
             <!-- Voice coach lives here, away from the playback buttons -->
             <button type="button" class="sidebar-call btn-call" id="btn-desktop-call" title="Call the voice coach (uses cloud speech recognition, not local)">
@@ -923,6 +1097,7 @@
           <button type="button" class="ctrl-btn" id="btn-flip" aria-label="Flip board" title="Flip board">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4M7 4L4 7M7 4l3 3M17 4v16M17 20l-3-3M17 20l3-3"/></svg>
           </button>
+          <button type="button" class="ctrl-btn btn-share-review" aria-label="Export game" title="Export game"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M12 3L8 7M12 3l4 4M5 12v8h14v-8"/></svg></button>
         </div>
 
       </div>
@@ -994,11 +1169,35 @@
 </main>
 
 <!-- Scripts -->
+<!-- Export sheet and promotion picker, shared by the review and recording boards -->
+<div id="share-sheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="Export game">
+    <h3>Export</h3>
+    <button type="button" class="btn btn-primary" id="share-file">Save or share PGN</button>
+    <button type="button" class="btn-ghost" id="share-copy-pgn">Copy PGN</button>
+    <button type="button" class="btn-ghost" id="share-copy-fen">Copy position (FEN)</button>
+    <p id="share-status" class="club-note" role="status"></p>
+    <button type="button" class="btn-ghost" id="share-close">Close</button>
+  </div>
+</div>
+<div id="promotion-picker" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="Choose a piece">
+    <h3>Promote to</h3>
+    <div class="promotion-row">
+      <button type="button" data-piece="q" aria-label="Queen"><img alt=""/></button>
+      <button type="button" data-piece="r" aria-label="Rook"><img alt=""/></button>
+      <button type="button" data-piece="b" aria-label="Bishop"><img alt=""/></button>
+      <button type="button" data-piece="n" aria-label="Knight"><img alt=""/></button>
+    </div>
+  </div>
+</div>
+
 <script src="/js/vendor/jquery-3.7.1.min.js"></script>
 <script src="/js/vendor/chess.min.js"></script>
 <script src="/js/vendor/chessboard-1.0.0.min.js"></script>
 <script src="/js/vendor/chart.umd.min.js"></script>
 <script src="/js/review-math.js"></script>
+<script src="/js/club-games.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

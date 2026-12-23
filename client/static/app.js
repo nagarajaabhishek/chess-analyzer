@@ -28,7 +28,7 @@ const state = {
   fromCache: false,
   forceReanalyze: false,
   selectedSquare: null, // square with legal-move hints shown
-  suppressBoardClickUntil: 0, // ignore click that follows a same-square drag
+  suppressClick: null, // { square, until } — ignore the click that follows a same-square drag
 };
 
 let useLocalWasm = true;   // Analyzer-first: always prefer in-browser Stockfish WASM
@@ -39,6 +39,7 @@ let analysisInProgress = false; // true while a full-game review owns the Stockf
 // restoring a review after a page refresh runs live eval during the initial
 // routing call, before declarations further down this file have been initialised.
 let liveEvalSeq = 0;
+let shownEval = [0, "0.0"];                // last [White-POV cp, label] shown on the eval bar
 let liveEvalToken = 0;                    // newest evaluateMultiPV request
 let liveEvalChain = Promise.resolve();    // serialises live searches on the worker
 /** Warm Stockfish worker reused across review + live eval (Hash stays hot). */
@@ -46,6 +47,7 @@ let sharedSfWorker = null;
 let sharedSfReady = null;
 const LAST_USERNAME_KEY = "chesscom_last_user";
 const ACTIVE_REVIEW_KEY = "chessnow_active_review";
+const LAST_REVIEW_KEY = "chessnow_last_review"; // survives closing the app; feeds the mobile home
 
 /** Stable identity of a game for review caching (Chess.com URL, or generated PGN id). */
 function getReviewGameId(game = state.currentGame) {
@@ -145,6 +147,42 @@ function persistActiveReview() {
   }
   // Always mirror variations into the durable review cache when possible
   persistReviewCache();
+  if (state.result) {
+    try {
+      const { game, username, analysisMode } = payload;
+      localStorage.setItem(LAST_REVIEW_KEY, JSON.stringify({ game, username, analysisMode }));
+    } catch (_) {}
+  }
+}
+
+function readLastReview() {
+  try {
+    const last = JSON.parse(localStorage.getItem(LAST_REVIEW_KEY) || "null");
+    return last?.game?.pgn ? last : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** Mobile home: offer the most recent review, if there is one. */
+function renderContinueReview() {
+  const last = readLastReview();
+  $("btn-continue-review")?.classList.toggle("hidden", !last);
+  if (last) {
+    $("continue-review-game").textContent = `${last.game.white || "White"} vs ${last.game.black || "Black"}`;
+  }
+}
+
+function continueLastReview() {
+  if (state.result) {
+    window.location.hash = "review"; // still open in this tab
+    return;
+  }
+  const last = readLastReview();
+  if (!last) return;
+  if (last.username) state.username = last.username;
+  if (last.analysisMode) state.analysisMode = last.analysisMode;
+  startAnalysis(last.game); // opens instantly from the review cache
 }
 
 function restoreActiveReview() {
@@ -171,7 +209,8 @@ function restoreActiveReview() {
       $("btn-main-line")?.classList.remove("hidden");
     }
     if (typeof data.moveIndex === "number" && data.moveIndex >= -1) {
-      requestAnimationFrame(() => goToMove(data.moveIndex));
+      // Not deferred: a late jump would override a move made right after loading
+      goToMove(data.moveIndex);
     }
     return true;
   }
@@ -216,6 +255,7 @@ function showView(id) {
 function setReviewing(on) {
   document.getElementById("view-analysis")?.classList.toggle("is-reviewing", !!on);
   document.body.classList.toggle("is-reviewing", !!on);
+  document.body.classList.toggle("is-club-review", !!on && !!state.currentGame?.club_id);
   if (!on) closeNavDrawer();
 }
 
@@ -350,6 +390,8 @@ function handleHashRouting() {
     "#voice-commands": "/guides/voice-commands"
   };
 
+  renderContinueReview();
+
   // Update active state visual indicators on header + drawer links
   document.querySelectorAll(".nav-link, .nav-drawer-link").forEach(link => {
     const href = link.getAttribute("href");
@@ -364,6 +406,7 @@ function handleHashRouting() {
       "active-link",
       analyzeActive ||
       href === hash ||
+      (href === "#my-games" && hash === "#record") ||
       (hash === "" && href === "#home") ||
       (hash === "#home" && href === "#home")
     );
@@ -374,6 +417,10 @@ function handleHashRouting() {
   } else if (hash === "#about") {
     showView("view-about");
     window.scrollTo({ top: 0, behavior: "smooth" });
+  } else if (hash === "#my-games") {
+    ClubGames.showList();
+  } else if (hash === "#record") {
+    ClubGames.showRecord();
   } else if (hash === "#play") {
     showView("view-play");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -386,7 +433,8 @@ function handleHashRouting() {
         target.scrollIntoView({ behavior: "smooth", block: "start" });
       }
       const input = $("username-input");
-      if (input) {
+      // Phones: focusing would throw the keyboard over the page
+      if (input && window.innerWidth > 900) {
         setTimeout(() => input.focus({ preventScroll: true }), 350);
       }
     });
@@ -403,7 +451,10 @@ function handleHashRouting() {
     if (state.currentGame || state.result || restoreActiveReview()) {
       showView("view-analysis");
       setReviewing(true);
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (state.board && state.result) resizeAnalysisBoard(); // the window may have changed while hidden
+      // Instant: a smooth scroll is cut short when the review replaces the loader
+      window.scrollTo(0, 0);
+      $("view-analysis").scrollTop = 0;
     } else if (state.games && state.games.length) {
       window.location.hash = "games";
     } else {
@@ -488,18 +539,32 @@ function setAnalysisLoadingMeta(modeLabel) {
   if (meta) meta.textContent = modeLabel || "";
 }
 
-async function loadGames() {
-  const username = $("username-input").value.trim();
+async function loadGames(opts = {}) {
+  const fromRefresh = !!opts.refresh;
+  const username = (
+    (fromRefresh && state.username) ||
+    $("username-input")?.value ||
+    state.username ||
+    ""
+  ).trim();
   if (!username) {
     showHomeError("Enter a Chess.com username to load games.");
     return;
   }
 
   const btn = $("load-btn");
+  const refreshBtn = $("btn-refresh-games");
 
   showHomeError("");
-  btn.disabled = true;
-  btn.querySelector(".btn-text").textContent = "Loading…";
+  if (btn) {
+    btn.disabled = true;
+    const txt = btn.querySelector(".btn-text");
+    if (txt) txt.textContent = "Loading…";
+  }
+  if (refreshBtn) {
+    refreshBtn.disabled = true;
+    refreshBtn.textContent = "Refreshing…";
+  }
 
   try {
     // Always hit Chess.com from the browser for Analyzer (consistent offline-capable path)
@@ -511,9 +576,13 @@ async function loadGames() {
 
     state.username = username;
     state.games = gamesList;
+    state.gamesFetchedAt = Date.now();
 
     try {
       localStorage.setItem(LAST_USERNAME_KEY, username);
+      if ($("username-input") && !$("username-input").value.trim()) {
+        $("username-input").value = username;
+      }
     } catch (_) {}
 
     // Push #games so browser Back from a review can return here
@@ -527,10 +596,23 @@ async function loadGames() {
     renderGames(gamesList, username);
     showView("view-games");
   } catch (err) {
-    showHomeError(err.message || "Could not load games.");
+    if (fromRefresh && state.games?.length) {
+      // Keep the existing list visible; surface a soft error on the games subline.
+      const sub = $("games-sub");
+      if (sub) sub.textContent = err.message || "Could not refresh games.";
+    } else {
+      showHomeError(err.message || "Could not load games.");
+    }
   } finally {
-    btn.disabled = false;
-    btn.querySelector(".btn-text").textContent = "Load Games";
+    if (btn) {
+      btn.disabled = false;
+      const txt = btn.querySelector(".btn-text");
+      if (txt) txt.textContent = "Load Games";
+    }
+    if (refreshBtn) {
+      refreshBtn.disabled = false;
+      refreshBtn.textContent = "Refresh";
+    }
   }
 }
 
@@ -538,36 +620,114 @@ async function loadGames() {
 // GAMES LIST VIEW
 // ══════════════════════════════════════════════════════
 
+function openingFamily(name) {
+  if (!name || name === "Unknown Opening") return "Unknown";
+  // Keep the first meaningful chunk so variations collapse together.
+  return name.replace(/\s+/g, " ").trim().split(" ").slice(0, 4).join(" ");
+}
+
+function finishBucket(game) {
+  const drawCodes = new Set([
+    "agreed", "repetition", "stalemate", "insufficient",
+    "timevsinsufficient", "50move",
+  ]);
+  if (game.result === "Draw" || drawCodes.has(game.result_code)) return "Draw";
+  const code = game.result === "Win" ? game.opponent_result_code : game.result_code;
+  if (code === "checkmated") return "Mate";
+  if (code === "resigned") return "Resign";
+  if (code === "timeout" || code === "timevsinsufficient") return "Time";
+  if (code === "abandoned") return "Abort";
+  return "Other";
+}
+
+function formatPct(wins, total) {
+  if (!total) return "—";
+  return `${((wins / total) * 100).toFixed(0)}%`;
+}
+
+function resetGamesAnalytics() {
+  const ids = [
+    "kpi-record", "kpi-opp-rating", "kpi-streak",
+    "kpi-color", "kpi-accuracy", "kpi-rating-delta",
+    "kpi-opening", "kpi-timeclass", "kpi-finish",
+  ];
+  ids.forEach(id => {
+    const el = $(id);
+    if (el) {
+      el.textContent = "—";
+      el.className = el.className
+        .split(/\s+/)
+        .filter(c => c && c !== "win" && c !== "loss")
+        .join(" ") || "kpi-value";
+    }
+  });
+  const hint = $("kpi-accuracy-hint");
+  if (hint) hint.textContent = "";
+}
+
 function renderGames(games, username) {
   const container = $("games-list");
   $("games-title").textContent = `Recent Games`;
-  $("games-sub").textContent = `${username} · ${games.length} games`;
+  const fetchedAt = state.gamesFetchedAt
+    ? new Date(state.gamesFetchedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : null;
+  $("games-sub").textContent = fetchedAt
+    ? `${username} · ${games.length} games · updated ${fetchedAt}`
+    : `${username} · ${games.length} games`;
 
   if (!games.length) {
     container.innerHTML = `<div class="inline-error">No games found.</div>`;
-    // Reset KPIs
-    $("kpi-record").textContent = "—";
-    $("kpi-opp-rating").textContent = "—";
-    $("kpi-streak").textContent = "—";
+    resetGamesAnalytics();
     return;
   }
 
   // ── Calculate KPIs ──────────────────────────────────
   let wins = 0, losses = 0, draws = 0;
   let totalOppRating = 0, countOppRating = 0;
-  
+  let whiteWins = 0, whiteN = 0, blackWins = 0, blackN = 0;
+  let accSum = 0, accN = 0;
+  const openingStats = new Map();
+  const timeStats = new Map();
+  const finishStats = new Map();
+
   games.forEach(g => {
-    // Record
     if (g.result === "Win") wins++;
     else if (g.result === "Loss") losses++;
     else if (g.result === "Draw") draws++;
 
-    // Opponent rating
-    const r = parseInt(g.opponent_rating);
+    const r = parseInt(g.opponent_rating, 10);
     if (!isNaN(r)) {
       totalOppRating += r;
       countOppRating++;
     }
+
+    if (g.player_color === "White") {
+      whiteN++;
+      if (g.result === "Win") whiteWins++;
+    } else if (g.player_color === "Black") {
+      blackN++;
+      if (g.result === "Win") blackWins++;
+    }
+
+    if (typeof g.player_accuracy === "number") {
+      accSum += g.player_accuracy;
+      accN++;
+    }
+
+    const fam = openingFamily(g.opening);
+    const o = openingStats.get(fam) || { n: 0, wins: 0 };
+    o.n++;
+    if (g.result === "Win") o.wins++;
+    openingStats.set(fam, o);
+
+    const tc = g.time_class || "other";
+    const t = timeStats.get(tc) || { n: 0, wins: 0 };
+    t.n++;
+    if (g.result === "Win") t.wins++;
+    timeStats.set(tc, t);
+
+    const fin = finishBucket(g);
+    finishStats.set(fin, (finishStats.get(fin) || 0) + 1);
   });
 
   const winRate = games.length ? ((wins / games.length) * 100).toFixed(1) : 0;
@@ -588,12 +748,29 @@ function renderGames(games, username) {
     }
   }
 
+  // Rating change across the loaded window (oldest → newest)
+  const ratedGames = games.filter(g => Number.isFinite(g.player_rating));
+  let ratingDelta = null;
+  if (ratedGames.length >= 2) {
+    const newest = ratedGames[0].player_rating;
+    const oldest = ratedGames[ratedGames.length - 1].player_rating;
+    ratingDelta = newest - oldest;
+  }
+
+  let topOpening = null;
+  openingStats.forEach((stat, name) => {
+    if (name === "Unknown") return;
+    if (!topOpening || stat.n > topOpening.n || (stat.n === topOpening.n && stat.wins > topOpening.wins)) {
+      topOpening = { name, ...stat };
+    }
+  });
+
   // Populate KPIs
   $("kpi-record").textContent = `${wins}W - ${losses}L - ${draws}D (${winRate}%)`;
   $("kpi-opp-rating").textContent = `${avgOpp}`;
-  
+
   const streakEl = $("kpi-streak");
-  streakEl.className = "kpi-value"; // reset
+  streakEl.className = "kpi-value";
   if (streakType === "Win") {
     streakEl.textContent = `${streak} Win${streak > 1 ? "s" : ""}`;
     streakEl.classList.add("win");
@@ -604,12 +781,63 @@ function renderGames(games, username) {
     streakEl.textContent = `${streak} Draw${streak > 1 ? "s" : ""}`;
   }
 
+  $("kpi-color").textContent =
+    `W ${formatPct(whiteWins, whiteN)} (${whiteWins}/${whiteN || 0}) · B ${formatPct(blackWins, blackN)} (${blackWins}/${blackN || 0})`;
+
+  const accEl = $("kpi-accuracy");
+  const accHint = $("kpi-accuracy-hint");
+  if (accN) {
+    accEl.textContent = `${(accSum / accN).toFixed(1)}%`;
+    accHint.textContent = `${accN} of ${games.length} games with Chess.com accuracy`;
+  } else {
+    accEl.textContent = "—";
+    accHint.textContent = "None of these games have Chess.com accuracy yet";
+  }
+
+  const deltaEl = $("kpi-rating-delta");
+  deltaEl.className = "kpi-value kpi-value-sm";
+  if (ratingDelta === null) {
+    deltaEl.textContent = "—";
+  } else {
+    const sign = ratingDelta > 0 ? "+" : "";
+    deltaEl.textContent = `${sign}${ratingDelta}`;
+    if (ratingDelta > 0) deltaEl.classList.add("win");
+    else if (ratingDelta < 0) deltaEl.classList.add("loss");
+  }
+
+  $("kpi-opening").textContent = topOpening
+    ? `${topOpening.name} · ${topOpening.wins}/${topOpening.n} (${formatPct(topOpening.wins, topOpening.n)})`
+    : "—";
+
+  const timeOrder = ["bullet", "blitz", "rapid", "daily"];
+  const timeBits = [...timeStats.entries()]
+    .sort((a, b) => {
+      const ia = timeOrder.indexOf(a[0]);
+      const ib = timeOrder.indexOf(b[0]);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    })
+    .map(([tc, stat]) => `${tc} ${stat.n} (${formatPct(stat.wins, stat.n)})`);
+  $("kpi-timeclass").textContent = timeBits.length ? timeBits.join(" · ") : "—";
+
+  const finishOrder = ["Mate", "Resign", "Time", "Draw", "Abort", "Other"];
+  const finishBits = finishOrder
+    .filter(k => finishStats.has(k))
+    .map(k => `${k} ${finishStats.get(k)}`);
+  $("kpi-finish").textContent = finishBits.length ? finishBits.join(" · ") : "—";
+
   // ── Render Rows ─────────────────────────────────────
   container.innerHTML = games.map((g, i) => {
     const isWhite = g.player_color === "White";
     const opponent = isWhite ? g.black : g.white;
     const opponentRating = isWhite ? g.black_rating : g.white_rating;
     const timeIcon = { bullet: "⚡", blitz: "🔥", rapid: "⏱", daily: "📅" }[g.time_class] || "♟";
+    const accText = typeof g.player_accuracy === "number"
+      ? `${g.player_accuracy.toFixed(1)}%`
+      : "—";
+    const movesText = g.moves ? `${g.moves} moves` : "";
+    const accInline = typeof g.player_accuracy === "number"
+      ? `<span class="game-row-acc-inline"><span class="game-row-meta-dot">•</span> ${g.player_accuracy.toFixed(1)}%</span>`
+      : "";
 
     return `
     <div class="game-row result-${g.result}" data-idx="${i}">
@@ -618,13 +846,16 @@ function renderGames(games, username) {
       </div>
       <div class="game-row-opp">
         <span class="game-row-opp-name">${escapeHtml(opponent)}</span>
-        <div style="display: flex; gap: 6px; font-size: 11.5px; color: var(--text-3); align-items: center; margin-top: 1px;">
+        <div class="game-row-opp-meta">
           <span>Rating: ${opponentRating}</span>
-          <span style="opacity: 0.5;">•</span>
+          <span class="game-row-meta-dot">•</span>
           <span>${escapeHtml(g.date)}</span>
+          ${movesText ? `<span class="game-row-moves-inline"><span class="game-row-meta-dot">•</span> ${movesText}</span>` : ""}
+          ${accInline}
         </div>
       </div>
       <div class="game-row-opening">${escapeHtml(g.opening)}</div>
+      <div class="game-row-accuracy">${accText}</div>
       <div class="game-row-mode">
         <span>${timeIcon}</span>
         <span>${g.time_class}</span>
@@ -638,7 +869,7 @@ function renderGames(games, username) {
 
   container.querySelectorAll(".game-row").forEach(row => {
     row.addEventListener("click", () => {
-      const idx = parseInt(row.dataset.idx);
+      const idx = parseInt(row.dataset.idx, 10);
       startAnalysis(state.games[idx]);
     });
   });
@@ -703,6 +934,7 @@ async function startAnalysis(game, opts = {}) {
       // Only steer back to the list if the user is still on the review route —
       // if they already navigated elsewhere, leave them where they went.
       if (window.location.hash === "#review") {
+        if (game.club_id) return void ClubGames.turnAnalysisOff(game.club_id);
         window.location.hash = state.games?.length ? "games" : "analysis";
       }
       return;
@@ -997,7 +1229,6 @@ function getBoardColChrome() {
     if (child.classList.contains("board-eval-wrap")) continue;
     if (child.classList.contains("hidden")) continue;
     if (child.classList.contains("coach-panel--mobile")) continue;
-    if (child.classList.contains("mobile-navigation-row")) continue;
     if (child.classList.contains("mobile-bottom-bar")) continue;
     if (child.classList.contains("mobile-review-card")) continue;
     if (getComputedStyle(child).display === "none") continue;
@@ -1028,16 +1259,13 @@ function getBoardSize() {
   if (isMobile) {
     const widthFit = Math.max(240, Math.min(Math.floor(layoutInner - evalBar), 480));
 
-    // Short phones: trim the board so the move strip still clears the docked
-    // action bar — but never below 280px, where the page scrolls instead.
-    const navRow = document.getElementById("mobile-nav-row");
+    // Short phones / landscape: keep the whole board clear of the docked buttons —
+    // but never below 280px, where the page scrolls instead.
     const actionBar = document.getElementById("mobile-action-bar");
-    if (!boardRow || !navRow || !actionBar || !actionBar.offsetHeight) return widthFit;
-    const boardRect = boardRow.getBoundingClientRect();
-    const aboveBoard = boardRect.top + window.scrollY;                       // top bar, player, coach
-    const belowBoard = navRow.getBoundingClientRect().bottom - boardRect.bottom; // player + move strip
-    const dock = window.innerHeight - actionBar.getBoundingClientRect().top + 8; // docked bar + breathing room
-    const heightFit = Math.floor(window.innerHeight - aboveBoard - belowBoard - dock);
+    if (!boardRow || !actionBar || !actionBar.offsetHeight) return widthFit;
+    const aboveBoard = boardRow.getBoundingClientRect().top + window.scrollY; // top bar + player
+    const dock = window.innerHeight - actionBar.getBoundingClientRect().top + 8;
+    const heightFit = Math.floor(window.innerHeight - aboveBoard - dock);
     return Math.max(Math.min(widthFit, 280), Math.min(widthFit, heightFit));
   }
 
@@ -1088,7 +1316,26 @@ function resizeAnalysisBoard() {
     }
   }
 
+  sizeMobileMoves();
   refreshBoardMarks();
+}
+
+/** Phones: the move list takes all the room between the best line and the docked
+    buttons, leaving two lines for the coach underneath. */
+function sizeMobileMoves() {
+  const list = $("mobile-moves-list");
+  const dock = $("mobile-action-bar");
+  if (!list) return;
+  if (window.innerWidth > 900 || !dock?.offsetHeight) {
+    list.style.height = "";
+    return;
+  }
+  const COACH_ROOM = 62;
+  const scroller = $("view-analysis").scrollTop + window.scrollY;
+  const top = list.getBoundingClientRect().top + scroller;
+  const room = dock.getBoundingClientRect().top - top - COACH_ROOM;
+  list.style.height = `${Math.round(Math.max(76, Math.min(room, 260)))}px`;
+  markActiveMove(); // keep the current move in view at the new height
 }
 
 function initBoard(playerIsWhite) {
@@ -1123,8 +1370,18 @@ function initBoard(playerIsWhite) {
 }
 
 function enableMobilePieceDragging() {
-  const boardEl = document.getElementById("board");
-  if (!boardEl) return;
+  bindTouchDragging(document.getElementById("board"), square => {
+    if (state.result) onBoardSquareClick(square);
+  });
+}
+
+/** Touch → mouse events for a chessboard.js board, plus tap handling. */
+function bindTouchDragging(boardEl, onTap) {
+  // The element outlives each Chessboard instance — bind once or events multiply
+  if (!boardEl || boardEl.dataset.touchDragBound === "1") return;
+  boardEl.dataset.touchDragBound = "1";
+  let startX = 0;
+  let startY = 0;
 
   const touchHandler = (e) => {
     // Avoid interfering with standard multi-touch gestures (like pinching)
@@ -1153,6 +1410,17 @@ function enableMobilePieceDragging() {
     
     touch.target.dispatchEvent(simulatedEvent);
     e.preventDefault();
+
+    if (e.type === "touchstart") {
+      startX = touch.clientX;
+      startY = touch.clientY;
+    } else if (e.type === "touchend" &&
+               Math.hypot(touch.clientX - startX, touch.clientY - startY) < 10) {
+      // preventDefault() above also cancels the browser's click, so tap-to-move
+      // has to be driven from here
+      const square = squareFromBoardEventTarget(document.elementFromPoint(touch.clientX, touch.clientY));
+      if (square) onTap(square);
+    }
   };
 
   boardEl.addEventListener("touchstart", touchHandler, { passive: false });
@@ -1217,7 +1485,10 @@ function enableBoardSquareSelection() {
 
 function onBoardSquareClick(square) {
   // Drag-click on a piece also fires a DOM click — don't toggle selection off
-  if (Date.now() < (state.suppressBoardClickUntil || 0)) return;
+  // (only for that square, so a quick second click on the target still plays the move)
+  const sup = state.suppressClick;
+  state.suppressClick = null;
+  if (sup && sup.square === square && Date.now() < sup.until) return;
 
   // Second click: play a hinted move, or re-select / clear
   if (state.selectedSquare) {
@@ -1255,56 +1526,49 @@ function handleDragStart(source, piece) {
   return true;
 }
 
-// Apply a move from drag or click-to-move. Returns true if legal.
+const isPromotionMove = (chess, from, to) =>
+  chess.moves({ square: from, verbose: true }).some(m => m.to === to && m.flags.includes("p"));
+
+// Play source→target on state.chess. Returns the chess.js move, or null if illegal.
+function playExploredMove(source, target, promotion = "q") {
+  return state.chess ? state.chess.move({ from: source, to: target, promotion }) : null;
+}
+
+// Promotion: the move waits until a piece is picked
+function promoteExploredPawn(source, target) {
+  const fen = state.chess.fen();
+  state.selectedSquare = null;
+  clearLegalMoves();
+  askPromotion(state.chess.turn()).then(piece => {
+    if (!piece || state.chess.fen() !== fen) return;
+    if (playExploredMove(source, target, piece)) handleSnapEnd();
+  });
+}
+
+// Click-to-move / tap-to-move
 function commitBoardMove(source, target) {
-  if (!state.chess) return false;
-
-  // Detect promotion before committing so the user can pick the piece instead of
-  // always auto-queening — underpromotions are rare but real (e.g. stalemate tricks).
-  const candidateMoves = state.chess.moves({ square: source, verbose: true });
-  const isPromotion = candidateMoves.some(m => m.to === target && m.flags.includes('p'));
-
-  let promotion = 'q';
-  if (isPromotion) {
-    const choice = (window.prompt("Promote to: Q, R, B, or N?", "Q") || "Q").trim().toLowerCase();
-    promotion = ['q', 'r', 'b', 'n'].includes(choice) ? choice : 'q';
+  if (isPromotionMove(state.chess, source, target)) {
+    promoteExploredPawn(source, target);
+    return true;
   }
-
-  const move = state.chess.move({ from: source, to: target, promotion });
-  if (!move) return false;
-  if (state.board) state.board.position(state.chess.fen(), false);
+  if (!playExploredMove(source, target)) return false;
   handleSnapEnd();
   return true;
 }
 
 // Validate drop — snap back if illegal
 function handleDrop(source, target) {
-  if (!state.chess) return 'snapback';
-
-  // Click (no drag distance): keep selection + hints instead of clearing
-  if (source === target) {
+  if (state.chess && isPromotionMove(state.chess, source, target)) {
+    promoteExploredPawn(source, target);
+    return "snapback";
+  }
+  // Same square = a click, not a drag. Illegal drop = try again. Both keep the
+  // piece selected so its legal-move hints stay visible.
+  if (source === target || !playExploredMove(source, target)) {
     state.selectedSquare = source;
     showLegalMoves(source);
-    state.suppressBoardClickUntil = Date.now() + 350;
-    return 'snapback';
-  }
-
-  const candidateMoves = state.chess.moves({ square: source, verbose: true });
-  const isPromotion = candidateMoves.some(m => m.to === target && m.flags.includes('p'));
-
-  let promotion = 'q';
-  if (isPromotion) {
-    const choice = (window.prompt("Promote to: Q, R, B, or N?", "Q") || "Q").trim().toLowerCase();
-    promotion = ['q', 'r', 'b', 'n'].includes(choice) ? choice : 'q';
-  }
-
-  const move = state.chess.move({ from: source, to: target, promotion });
-  if (!move) {
-    // Illegal drop — keep the piece selected so hints stay visible
-    state.selectedSquare = source;
-    showLegalMoves(source);
-    state.suppressBoardClickUntil = Date.now() + 350;
-    return 'snapback';
+    state.suppressClick = { square: source, until: Date.now() + 350 };
+    return "snapback";
   }
 
   state.selectedSquare = null;
@@ -1313,12 +1577,9 @@ function handleDrop(source, target) {
 }
 
 // Returns the currently active moves array walking down the variation path
-function getActiveMoves() {
+function getActiveMoves(path = state.currentVariationPath || []) {
   let moves = state.result?.moves || [];
-  if (!state.currentVariationPath || !state.currentVariationPath.length) {
-    return moves;
-  }
-  const path = state.currentVariationPath;
+  if (!path.length) return moves;
   // Root-level explores (from the starting position / engine click at move 0)
   if (path[0]?.root || path[0]?.moveIdx === -1) {
     moves = state.result.root_variations?.[path[0].varIdx] || [];
@@ -1552,79 +1813,171 @@ function stepForwardOneMove() {
   goToMove(state.moveIndex + 1);
 }
 
-// After animation ends, attach the played move as a variation on the branch point
+// A move was just played on the board: follow the line if it matches, extend the
+// current variation if we're at its end, otherwise branch off a new variation.
 function handleSnapEnd() {
   if (!state.chess) return;
-  state.board.position(state.chess.fen(), false);
-
   const history = state.chess.history({ verbose: true });
   const moveObj = history[history.length - 1];
-  if (!moveObj || !state.result) { triggerLiveEvaluation(state.chess.fen()); return; }
-
-  const activeMoves = getActiveMoves();
-  const branchIdx = state.moveIndex; // index in the active line we're branching from
-
-  // Determine move number and color for the new move
-  const prevMove = activeMoves[branchIdx];
-  let moveNum = 1, color = 'white';
-  if (prevMove) {
-    moveNum = prevMove.color === 'white' ? prevMove.move_num : prevMove.move_num + 1;
-    color   = prevMove.color === 'white' ? 'black' : 'white';
-  }
-
-  const newMove = {
-    move_num: moveNum,
-    color,
-    san:      moveObj.san,
-    uci:      moveObj.from + moveObj.to + (moveObj.promotion || ''),
-    fen:      state.chess.fen(),
-    eval_cp:  0,
-    eval_str: '0.0',
-    cls:      'variation',
-    variations: [],
-  };
-
-  // Check if the next move in active line is the same — if so, just navigate there
-  const nextMove = activeMoves[branchIdx + 1];
-  if (nextMove && nextMove.uci === newMove.uci) {
-    goToMove(branchIdx + 1);
-    triggerLiveEvaluation(state.chess.fen());
+  const fen = state.chess.fen();
+  if (!moveObj || !state.result) {
+    state.board.position(fen, false);
+    triggerLiveEvaluation(fen);
     return;
   }
 
-  // Force branching if we're in the middle of activeMoves, OR if we're on the main read-only game line
-  const isMainLine = !state.currentVariationPath || state.currentVariationPath.length === 0;
-  if (branchIdx < activeMoves.length - 1 || isMainLine) {
-    const branchMove = activeMoves[branchIdx];
-    if (branchMove) {
-      if (!branchMove.variations) branchMove.variations = [];
+  // Sitting at a variation's branch point is the same position as its parent move
+  let path = (state.currentVariationPath || []).slice();
+  let branchIdx = state.moveIndex;
+  while (branchIdx < 0 && path.length) branchIdx = path.pop().moveIdx;
+  state.currentVariationPath = path;
 
-      // Check if a variation starting with this move already exists
-      const existingVarIdx = branchMove.variations.findIndex(v => v[0]?.uci === newMove.uci);
-      if (existingVarIdx !== -1) {
-        // Enter the existing variation
-        state.currentVariationPath = [...(state.currentVariationPath || []), { moveIdx: branchIdx, varIdx: existingVarIdx }];
-        state.moveIndex = 0;
-      } else {
-        // Create new variation
-        branchMove.variations.push([newMove]);
-        const varIdx = branchMove.variations.length - 1;
-        state.currentVariationPath = [...(state.currentVariationPath || []), { moveIdx: branchIdx, varIdx: varIdx }];
-        state.moveIndex = 0;
-      }
-      $("btn-main-line").classList.remove("hidden");
-    }
-  } else {
-    // Append move to the active variation line (extending the current exploration)
+  const activeMoves = getActiveMoves();
+  const isBlack = moveObj.color === "b";
+  const newMove = {
+    // FEN's full-move counter has already ticked over after a Black move
+    move_num: parseInt(fen.split(" ")[5], 10) - (isBlack ? 1 : 0),
+    color: isBlack ? "black" : "white",
+    san: moveObj.san,
+    uci: moveObj.from + moveObj.to + (moveObj.promotion || ""),
+    fen,
+    eval_cp: 0,
+    eval_str: "0.0", // placeholder until recordLiveScore() fills it in
+    cls: "variation",
+    variations: [],
+  };
+
+  let targetIdx;
+  if (activeMoves[branchIdx + 1]?.uci === newMove.uci) {
+    targetIdx = branchIdx + 1;
+  } else if (path.length && branchIdx === activeMoves.length - 1) {
     activeMoves.push(newMove);
-    state.moveIndex = activeMoves.length - 1;
+    targetIdx = branchIdx + 1;
+  } else {
+    // Moves tried from the starting position have no parent move to hang off
+    const atRoot = branchIdx < 0;
+    const owner = atRoot ? state.result : activeMoves[branchIdx];
+    const key = atRoot ? "root_variations" : "variations";
+    if (!owner[key]) owner[key] = [];
+    let varIdx = owner[key].findIndex(v => v[0]?.uci === newMove.uci);
+    if (varIdx === -1) varIdx = owner[key].push([newMove]) - 1;
+    state.currentVariationPath = [
+      ...path,
+      atRoot ? { moveIdx: -1, varIdx, root: true } : { moveIdx: branchIdx, varIdx },
+    ];
+    targetIdx = 0;
   }
 
+  $("btn-main-line")?.classList.toggle("hidden", !state.currentVariationPath.length);
   renderMoveList(state.result.moves);
-  scrollToActive();
+  openSidebarTab("moves"); // engine lines and the new line's scores live here
+  // Refreshes board, highlights, counter, coach and starts the live evaluation
+  goToMove(targetIdx);
   // Persist side lines into the same localStorage review cache as the analysis
   persistActiveReview();
-  triggerLiveEvaluation(state.chess.fen());
+}
+
+/** A side-line move Stockfish hasn't scored yet (its "0.0" is only a placeholder). */
+function isUnscoredVariation(move) {
+  return move?.cls === "variation" && !move.scored && move.eval_str === "0.0";
+}
+
+function flipBoard() {
+  state.flipped = !state.flipped;
+  state.board?.flip();
+  updateEvalBar(...shownEval);
+  refreshBoardMarks();
+}
+
+/** The move the current one was played from; null when it is the first move of the game. */
+function getParentMove() {
+  if (state.moveIndex > 0) return getActiveMoves()[state.moveIndex - 1];
+  const path = state.currentVariationPath || [];
+  const leaf = path[path.length - 1];
+  return leaf && leaf.moveIdx >= 0 ? getActiveMoves(path.slice(0, -1))[leaf.moveIdx] : null;
+}
+
+/** Engine lines for the position before the current move, if they are known yet. */
+function linesBeforeCurrentMove() {
+  const parent = getParentMove();
+  const lines = parent
+    ? parent.engine_lines
+    : state.result?.root_lines || state.result?.moves?.[0]?.candidates;
+  return lines?.length ? lines : null;
+}
+
+/** Keep the live score on the explored move so it shows in the move list and on revisits. */
+function recordLiveScore(fen, cp, score, lines) {
+  const move = getActiveMoves()[state.moveIndex];
+  if (!move || move.cls !== "variation" || move.fen !== fen) return;
+  move.eval_cp = cp;
+  move.eval_str = score;
+  move.scored = true;
+  if (lines) move.engine_lines = lines;
+  rateExploredMove(move);
+  renderMoveList(state.result.moves);
+  markActiveMove();
+  refreshBoardMarks();
+  persistActiveReview();
+}
+
+/**
+ * Rate an explored move with the same rules as the game's own moves. Stored as
+ * `quality` because `cls` stays "variation" — that is how side lines are recognised.
+ */
+function rateExploredMove(move) {
+  const before = linesBeforeCurrentMove();
+  if (!before || !move.scored) return;
+  const isWhite = move.color === "white";
+  const sign = isWhite ? 1 : -1;
+  const isMate = cp => cp >= 9000; // ReviewMath scores a forced mate at ~10000
+  const wp = cp => ReviewMath.winPercentForSide(cp, isWhite);
+  const best = before[0];
+  const isBest = move.uci === best.uci;
+  const parent = getParentMove();
+  const beforeBoard = new Chess(parent ? parent.fen : START_FEN);
+
+  move.quality = ReviewMath.classifyMove({
+    beforeWP: wp(best.cp),
+    afterWP: wp(move.eval_cp),
+    isBest,
+    onlyMoveGap: before[1] ? wp(best.cp) - wp(before[1].cp) : 0,
+    sacrificed: ReviewMath.isMaterialSacrifice(beforeBoard, new Chess(move.fen), isWhite),
+    opponentJustBlundered: !!parent && displayCls(parent) === "blunder",
+    // No plyIndex: "book" is only a guess from the move number, not real theory
+    missedMate: isMate(sign * best.cp) && !isMate(sign * move.eval_cp) && !isBest,
+    allowedMate: isMate(-sign * move.eval_cp) && !isMate(-sign * best.cp),
+  });
+  move.is_best = isBest;
+  move.best_uci = isBest ? null : best.uci;
+  move.best_san = isBest ? null : best.san;
+}
+
+/** Classification to show for a move: explored moves carry theirs in `quality`. */
+function displayCls(move) {
+  return move?.quality || move?.cls;
+}
+
+/** The game move an explored line replaces, when the current move is that line's first. */
+function gameMoveBeingReplaced() {
+  const path = state.currentVariationPath || [];
+  if (path.length !== 1 || state.moveIndex !== 0) return null;
+  return state.result?.moves?.[path[0].moveIdx + 1] || null;
+}
+
+/** Coach text for an explored move: its score, and how it compares with the game. */
+function exploredMoveHtml(move, bestReply) {
+  const parts = [`<b>${escapeHtml(move.san)}</b> scores <b>${escapeHtml(move.eval_str)}</b>.`];
+  const played = gameMoveBeingReplaced();
+  if (played && typeof played.eval_cp === "number") {
+    const gain = (move.eval_cp - played.eval_cp) * (move.color === "white" ? 1 : -1);
+    const verdict = gain > 30 ? "Better than" : gain < -30 ? "Worse than" : "About the same as";
+    parts.push(`${verdict} <b>${escapeHtml(played.san)}</b> from the game (${escapeHtml(played.eval_str)}).`);
+  }
+  if (ERROR_CLS.has(move.quality) && move.best_san) {
+    parts.push(`Best was <b>${escapeHtml(move.best_san)}</b>.`);
+  } else if (bestReply) parts.push(`Best reply: <b>${escapeHtml(bestReply)}</b>.`);
+  return parts.join(" ");
 }
 
 function scrollToActive() {
@@ -1701,6 +2054,22 @@ function updateCoachBubble() {
     return;
   }
 
+  if (move.cls === "variation") {
+    const pending = isUnscoredVariation(move);
+    const info = pending ? null : CLS[move.quality];
+    setCoachContent({
+      hidden: false,
+      badgeText: info?.badge || "🔍",
+      badgeBg: info?.color,
+      badgeColor: info ? clsBadgeContrast(move.quality) : undefined,
+      title: pending ? "Your line" : `${info?.label || "Your line"} · ${move.eval_str}`,
+      html: pending
+        ? `Checking <b>${escapeHtml(move.san)}</b> with Stockfish…`
+        : exploredMoveHtml(move, move.engine_lines?.[0]?.san),
+    });
+    return;
+  }
+
   const clsInfo = CLS[move.cls];
   const sanText = `<b>${move.san}</b>`;
   let comment = "";
@@ -1760,19 +2129,20 @@ function nextErrorIndex() {
 }
 
 function advanceToNextKeyMove() {
+  if (state.currentVariationPath?.length) return returnToMainLine();
   const moves = getActiveMoves();
   if (!moves.length) return;
   const next = nextErrorIndex();
   if (next !== -1) goToMove(next);
   else if (state.moveIndex < moves.length - 1) goToMove(state.moveIndex + 1);
-  else if (state.currentVariationPath?.length) exitVariationToParent();
   else goToMove(-1);
 }
 
 // Keep the button label honest about what a tap will do from the current move
 function updateReviewActions() {
   const moves = getActiveMoves();
-  const label = nextErrorIndex() !== -1 ? "Next mistake"
+  const label = state.currentVariationPath?.length ? "Back to game"
+    : nextErrorIndex() !== -1 ? "Next mistake"
     : state.moveIndex < moves.length - 1 ? "Next move"
     : "Back to start";
   ["btn-mobile-next-key", "btn-next-key"].forEach(id => {
@@ -1795,6 +2165,34 @@ function goToMainLineMove(idx) {
     renderMoveList(state.result.moves);
   }
   goToMove(idx);
+}
+
+function markActiveMove() {
+  // Update active move in list — match by path equality
+  const currentPathStr = JSON.stringify(state.currentVariationPath || []);
+  document.querySelectorAll(".move-cell").forEach(el => {
+    const elIdx = parseInt(el.dataset.idx);
+    const elPathStr = el.dataset.path || "[]";
+    const isActive = (elIdx === state.moveIndex && elPathStr === currentPathStr);
+    el.classList.toggle("active", isActive);
+  });
+
+  // Update active move in mobile horizontal list
+  document.querySelectorAll(".mobile-move-item").forEach(el => {
+    el.classList.toggle("active", parseInt(el.dataset.idx) === state.moveIndex);
+  });
+
+  // Auto-scroll moves wrapper to keep the active item visible in the scroll container
+  const mobList = $("mobile-moves-list");
+  const mobActive = mobList ? mobList.querySelector(".mobile-move-item.active") : null;
+  if (mobActive) {
+    // Scroll the strip only — scrollIntoView() would drag the page (and board) along
+    const strip = mobList.getBoundingClientRect();
+    const item = mobActive.getBoundingClientRect();
+    if (item.top < strip.top || item.bottom > strip.bottom) {
+      mobList.scrollTop += (item.top + item.bottom) / 2 - (strip.top + strip.bottom) / 2;
+    }
+  }
 }
 
 function goToMove(idx) {
@@ -1843,7 +2241,7 @@ function goToMove(idx) {
         updateEvalBar(parentMove.eval_cp, parentMove.eval_str);
         $("move-counter").textContent =
           `${parentMove.move_num}${parentMove.color === "black" ? "…" : "."} ${parentMove.san}`;
-        scheduleBoardMarks(parentMove.uci, parentMove.cls);
+        scheduleBoardMarks(parentMove.uci, displayCls(parentMove));
       } else {
         updateEvalBar(0, "0.0");
         $("move-counter").textContent = "Variation";
@@ -1854,33 +2252,16 @@ function goToMove(idx) {
     const move = moves[state.moveIndex];
     state.board.position(move.fen, false);
     if (state.chess) state.chess.load(move.fen);
-    updateEvalBar(move.eval_cp, move.eval_str);
+    if (isUnscoredVariation(move)) $("eval-bar-label").textContent = "…"; // live eval fills it in
+    else updateEvalBar(move.eval_cp, move.eval_str);
     // Standard notation ("4. Nf3" / "4… Bxf3") — a bare "Move 4…" read as truncated text
     $('move-counter').textContent = `${move.move_num}${move.color === 'black' ? '…' : '.'} ${move.san}`;
-    scheduleBoardMarks(move.uci, move.cls);
+    scheduleBoardMarks(move.uci, displayCls(move));
     fen = move.fen;
   }
 
-  // Update active move in list — match by path equality
   const currentPathStr = JSON.stringify(state.currentVariationPath || []);
-  document.querySelectorAll(".move-cell").forEach(el => {
-    const elIdx = parseInt(el.dataset.idx);
-    const elPathStr = el.dataset.path || "[]";
-    const isActive = (elIdx === state.moveIndex && elPathStr === currentPathStr);
-    el.classList.toggle("active", isActive);
-  });
-
-  // Update active move in mobile horizontal list
-  document.querySelectorAll(".mobile-move-item").forEach(el => {
-    el.classList.toggle("active", parseInt(el.dataset.idx) === state.moveIndex);
-  });
-
-  // Auto-scroll moves wrapper to keep the active item visible in the scroll container
-  const mobList = $("mobile-moves-list");
-  const mobActive = mobList ? mobList.querySelector(".mobile-move-item.active") : null;
-  if (mobActive) {
-    mobActive.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
-  }
+  markActiveMove();
 
   // Update Coach Speech bubble
   updateCoachBubble();
@@ -1919,12 +2300,13 @@ function goToMove(idx) {
 
   triggerLiveEvaluation(fen);
 
-  // Keep refresh-restore position in sync (lightweight — only if a session already exists)
+  // Keep refresh-restore position in sync (only if a session already exists)
   try {
     const raw = sessionStorage.getItem(ACTIVE_REVIEW_KEY);
     if (raw) {
       const data = JSON.parse(raw);
       data.moveIndex = state.moveIndex;
+      data.currentVariationPath = state.currentVariationPath || [];
       sessionStorage.setItem(ACTIVE_REVIEW_KEY, JSON.stringify(data));
     }
   } catch (_) {}
@@ -2090,22 +2472,26 @@ function scheduleBoardMarks(uci, cls) {
 function refreshBoardMarks() {
   if (!state.result || !state.board) return;
   const move = getActiveMoves()[state.moveIndex];
-  scheduleBoardMarks(move ? move.uci : null, move ? move.cls : null);
+  scheduleBoardMarks(move ? move.uci : null, move ? displayCls(move) : null);
   applyEndGameKingHighlights();
   drawReviewArrows();
 }
 
 function updateEvalBar(cpWhite, label) {
+  shownEval = [cpWhite, label];
   // Map cp to percentage (50% = equal)
   const capped = Math.max(-600, Math.min(600, cpWhite));
   const pct = 50 + (capped / 600) * 45;   // 5%-95% range
   $("eval-bar-fill").style.height = `${pct}%`;
   const el = $("eval-bar-label");
   el.textContent = label || "0.0";
+  // White's share sits on White's side of the board, so it follows a flip
+  document.querySelector(".eval-bar-wrap")?.classList.toggle("flipped", state.flipped);
   // Sit score in the larger color block so contrast stays readable
   const whiteAhead = pct >= 50;
-  el.style.bottom = whiteAhead ? "10px" : "auto";
-  el.style.top = whiteAhead ? "auto" : "10px";
+  const labelAtBottom = whiteAhead !== state.flipped;
+  el.style.bottom = labelAtBottom ? "10px" : "auto";
+  el.style.top = labelAtBottom ? "auto" : "10px";
   el.style.color = whiteAhead ? "#1a1208" : "#f0d9b5";
 }
 
@@ -2118,7 +2504,7 @@ async function triggerLiveEvaluation(fen) {
   }
 
   const linesList = $("engine-lines-list");
-  linesList.innerHTML = `<div class="engine-line-item empty">Engine thinking…</div>`;
+  setEngineLinesHtml(`<div class="engine-line-item empty">Engine thinking…</div>`);
   state.liveEvalLines = [];
 
   // Abort any active live evaluation requests
@@ -2157,21 +2543,26 @@ async function triggerLiveEvaluation(fen) {
 
   } catch (err) {
     if (err.name === "AbortError") return; // ignored
-    linesList.innerHTML = `<div class="engine-line-item empty">Engine offline</div>`;
+    setEngineLinesHtml(`<div class="engine-line-item empty">Engine offline</div>`);
   }
 }
 
+// The sidebar (desktop) and the panel under the board (phones) show the same lines
+function setEngineLinesHtml(html) {
+  $("engine-lines-list").innerHTML = html;
+  $("mobile-engine-lines").innerHTML = html;
+}
+
 function renderEngineLines(lines) {
-  const container = $("engine-lines-list");
   if (!lines || !lines.length) {
-    container.innerHTML = `<div class="engine-line-item empty">No candidate lines found.</div>`;
+    setEngineLinesHtml(`<div class="engine-line-item empty">No candidate lines found.</div>`);
     return;
   }
 
   // Keep raw line objects for click → add-as-variation
   state.liveEvalLines = lines;
 
-  container.innerHTML = lines.map((m, idx) => {
+  setEngineLinesHtml(lines.map((m, idx) => {
     const title = "Click to add this line as a variation in the move list";
     return `
     <button type="button" class="engine-line-item engine-line-clickable" data-line-idx="${idx}" title="${title}">
@@ -2180,9 +2571,9 @@ function renderEngineLines(lines) {
       <span class="line-pv">${escapeHtml(m.line || "")}</span>
       <span class="line-eval">${escapeHtml(m.score)}</span>
     </button>`;
-  }).join("");
+  }).join(""));
 
-  container.querySelectorAll(".engine-line-clickable").forEach(btn => {
+  document.querySelectorAll(".engine-line-clickable").forEach(btn => {
     btn.addEventListener("click", () => {
       const idx = parseInt(btn.dataset.lineIdx, 10);
       const line = state.liveEvalLines[idx];
@@ -2417,12 +2808,12 @@ function drawReviewArrows() {
   if (move.uci) {
     arrows.push({
       uci: move.uci,
-      type: move.cls || "good"
+      type: displayCls(move) || "good"
     });
   }
 
   // 2. Draw best move dashed arrow automatically for inaccuracies/mistakes/blunders, or if showBestArrow toggle is active
-  const isBadMove = ["inaccuracy", "mistake", "miss", "blunder"].includes(move.cls);
+  const isBadMove = ["inaccuracy", "mistake", "miss", "blunder"].includes(displayCls(move));
   if ((isBadMove || state.showBestArrow) && move.best_uci && !move.is_best && move.uci !== move.best_uci) {
     arrows.push({
       uci: move.best_uci,
@@ -2602,9 +2993,6 @@ function renderMoveList(moves) {
   if (!list) return;
   list.innerHTML = "";
 
-  // Render main line moves at root level (path is [])
-  renderMovesRange(moves, list, []);
-
   // Variations explored from the starting position (e.g. clicked engine lines at move 0)
   (state.result?.root_variations || []).forEach((varMoves, varIdx) => {
     if (varMoves?.length) {
@@ -2618,6 +3006,9 @@ function renderMoveList(moves) {
       );
     }
   });
+
+  // Render main line moves at root level (path is [])
+  renderMovesRange(moves, list, []);
 
   // Render horizontal mobile moves navigation bar in sync
   renderMobileMoveList(getActiveMoves());
@@ -2647,9 +3038,10 @@ function renderMobileMoveList(moves) {
     item.appendChild(sanSpan);
 
     // Emoji marker after the move (same set as the desktop list; routine ones dimmed)
-    if (CLS[move.cls]) {
-      const mark = makeClsMark(move.cls);
-      if (QUIET_CLS.has(move.cls)) mark.classList.add("cls-mark--quiet");
+    const shownCls = displayCls(move);
+    if (CLS[shownCls]) {
+      const mark = makeClsMark(shownCls);
+      if (QUIET_CLS.has(shownCls)) mark.classList.add("cls-mark--quiet");
       item.appendChild(mark);
     }
 
@@ -2787,6 +3179,11 @@ function makeMoveCell(move, idx, path) {
       : Object.assign(document.createElement("span"), { className: "cls-mark" });
     if (QUIET_CLS.has(move.cls)) mark.classList.add("cls-mark--quiet");
     cell.appendChild(mark);
+  } else if (CLS[move.quality]) {
+    const mark = makeClsMark(move.quality);
+    if (QUIET_CLS.has(move.quality)) mark.classList.add("cls-mark--quiet");
+    cell.appendChild(mark);
+    cell.title = CLS[move.quality].label;
   }
 
   const san = document.createElement("span");
@@ -3009,6 +3406,7 @@ document.addEventListener("keydown", e => {
 (function initSwipe() {
   let touchStartX = 0;
   let touchStartY = 0;
+  let draggingPiece = false;
   const SWIPE_THRESHOLD = 40;   // min px horizontal travel
   const AXIS_LOCK = 1.5;        // horizontal must dominate by this ratio
 
@@ -3017,10 +3415,12 @@ document.addEventListener("keydown", e => {
   boardArea.addEventListener("touchstart", e => {
     touchStartX = e.touches[0].clientX;
     touchStartY = e.touches[0].clientY;
+    // Dragging a piece sideways (castling, rook moves) is a move, not a swipe
+    draggingPiece = isOwnPieceAt(squareFromBoardEventTarget(e.target));
   }, { passive: true });
 
   boardArea.addEventListener("touchend", e => {
-    if (!state.result) return;
+    if (!state.result || draggingPiece) return;
     const dx = e.changedTouches[0].clientX - touchStartX;
     const dy = e.changedTouches[0].clientY - touchStartY;
     // Only register if horizontal travel dominates and exceeds threshold
@@ -3040,8 +3440,9 @@ document.addEventListener("keydown", e => {
 // ══════════════════════════════════════════════════════
 
 // Home
-$("load-btn").addEventListener("click", loadGames);
+$("load-btn").addEventListener("click", () => loadGames());
 $("username-input").addEventListener("keydown", e => { if (e.key === "Enter") loadGames(); });
+$("btn-refresh-games")?.addEventListener("click", () => loadGames({ refresh: true }));
 $("logo-btn").addEventListener("click", () => {
   showView("view-home");
   $("header-username").classList.add("hidden");
@@ -3060,30 +3461,42 @@ document.querySelectorAll(".mode-btn").forEach(btn => {
 function leaveAnalysisToGames() {
   if (analysisInProgress) cancelRunningAnalysis();
   setReviewing(false);
+  if (state.currentGame?.club_id) {
+    window.location.hash = "my-games";
+    return;
+  }
   // Prefer games list; fall back to Local Game Analyzer entry
   window.location.hash = state.games?.length ? "games" : "analysis";
 }
 $("analysis-back").addEventListener("click", leaveAnalysisToGames);
 $("analysis-back-sidebar")?.addEventListener("click", leaveAnalysisToGames);
-$("btn-main-line").addEventListener("click", () => {
+function returnToMainLine() {
   if (!state.currentVariationPath || !state.currentVariationPath.length) return;
   const firstBranch = state.currentVariationPath[0];
   state.currentVariationPath = [];
   $("btn-main-line").classList.add("hidden");
   renderMoveList(state.result.moves);
   goToMove(firstBranch.moveIdx);
-});
-$("btn-first").addEventListener("click", () => {
+}
+$("btn-main-line").addEventListener("click", returnToMainLine);
+function goToLineStart() {
   if (state.currentVariationPath?.length) exitVariationToParent();
   else goToMove(-1);
+}
+$("btn-first").addEventListener("click", goToLineStart);
+$("btn-more-lines").addEventListener("click", () => {
+  const open = $("mobile-engine-lines").classList.toggle("expanded");
+  $("btn-more-lines").setAttribute("aria-expanded", String(open));
+  $("btn-more-lines").setAttribute("aria-label", open ? "Show only the best line" : "Show more engine lines");
+  sizeMobileMoves();
 });
+$("btn-mobile-first").addEventListener("click", goToLineStart);
+$("btn-mobile-last").addEventListener("click", () => goToMove(getActiveMoves().length - 1));
 $("btn-prev").addEventListener("click",  () => stepBackOneMove());
 $("btn-next").addEventListener("click",  () => stepForwardOneMove());
 $("btn-last").addEventListener("click",  () => goToMove(getActiveMoves().length - 1));
 $("btn-flip").addEventListener("click",  () => {
-  state.flipped = !state.flipped;
-  state.board?.flip();
-  refreshBoardMarks();
+  flipBoard();
 });
 
 // Mobile navigation buttons
@@ -3092,9 +3505,7 @@ $("btn-mobile-next").addEventListener("click", () => stepForwardOneMove());
 
 // Mobile bottom action bar buttons
 $("btn-mobile-flip").addEventListener("click", () => {
-  state.flipped = !state.flipped;
-  state.board?.flip();
-  refreshBoardMarks();
+  flipBoard();
 });
 $("btn-mobile-show-best").addEventListener("click", () => {
   state.showBestArrow = !state.showBestArrow;
@@ -3480,6 +3891,135 @@ function gameFromPgn(pgnText) {
   };
 }
 
+// ── Export & promotion sheets ───────────────────────────
+let promotionResolve = null;
+
+/** Resolves to "q" | "r" | "b" | "n", or null when dismissed. */
+function askPromotion(color) {
+  $("promotion-picker").querySelectorAll("[data-piece]").forEach(btn => {
+    btn.querySelector("img").src = `/pieces/${color}${btn.dataset.piece.toUpperCase()}.svg`;
+  });
+  $("promotion-picker").classList.remove("hidden");
+  return new Promise(resolve => { promotionResolve = resolve; });
+}
+
+function closePromotionPicker(piece) {
+  $("promotion-picker").classList.add("hidden");
+  promotionResolve?.(piece);
+  promotionResolve = null;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (_) {
+    // No async clipboard here (older WebViews, plain http)
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.cssText = "position:fixed;opacity:0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  }
+}
+
+/** Hand a PGN file to the share sheet on phones, or download it. Throws on failure. */
+async function sharePgnFile(pgn, filename) {
+  const cancelled = err => err?.name === "AbortError" || /cancel/i.test(err?.message || "");
+  const { Filesystem, Share } = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins : {};
+  if (Filesystem && Share) {
+    const { uri } = await Filesystem.writeFile({ path: filename, data: pgn, directory: "CACHE", encoding: "utf8" });
+    await Share.share({ title: filename, files: [uri] }).catch(err => { if (!cancelled(err)) throw err; });
+    return;
+  }
+  const file = new File([pgn], filename, { type: "text/plain" });
+  if (window.innerWidth <= 900 && navigator.canShare?.({ files: [file] })) {
+    await navigator.share({ files: [file] }).catch(err => { if (!cancelled(err)) throw err; });
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+
+let shareData = null; // { pgn, fen, filename }
+
+function openShareSheet(data) {
+  shareData = data;
+  $("share-status").textContent = "";
+  $("share-sheet").classList.remove("hidden");
+}
+
+function initSheets() {
+  const say = text => { $("share-status").textContent = text; };
+  const close = () => $("share-sheet").classList.add("hidden");
+  $("share-close").addEventListener("click", close);
+  $("share-sheet").addEventListener("click", e => { if (e.target === e.currentTarget) close(); });
+  $("share-copy-pgn").addEventListener("click", async () => say(await copyText(shareData.pgn) ? "PGN copied" : "Couldn't copy"));
+  $("share-copy-fen").addEventListener("click", async () => say(await copyText(shareData.fen) ? "Position copied" : "Couldn't copy"));
+  $("share-file").addEventListener("click", () => sharePgnFile(shareData.pgn, shareData.filename).catch(err => {
+    console.error("PGN export failed", err);
+    say("Couldn't export the file. Copy the PGN instead.");
+  }));
+
+  $("promotion-picker").addEventListener("click", e => {
+    const btn = e.target.closest("[data-piece]");
+    if (btn) closePromotionPicker(btn.dataset.piece);
+    else if (e.target === e.currentTarget) closePromotionPicker(null);
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape") return;
+    close();
+    if (promotionResolve) closePromotionPicker(null);
+  });
+
+  document.querySelectorAll(".btn-share-review").forEach(btn => btn.addEventListener("click", shareReview));
+  document.querySelectorAll(".btn-analysis-off").forEach(btn => btn.addEventListener("click", () => {
+    if (analysisInProgress) cancelRunningAnalysis(); // lands back on the scoresheet itself
+    else ClubGames.turnAnalysisOff(state.currentGame.club_id);
+  }));
+}
+
+/** Moves with every explored line as PGN variations. */
+function lineToPgn(moves, firstMoveLines = []) {
+  const out = [];
+  let needsNumber = true;
+  moves.forEach((m, i) => {
+    const white = m.color === "white";
+    out.push((white ? `${m.move_num}. ` : needsNumber ? `${m.move_num}... ` : "") + m.san);
+    needsNumber = false;
+    // A line stored on a move continues from it, so in PGN it follows the next move
+    const lines = i ? moves[i - 1].variations : firstMoveLines;
+    (lines || []).filter(v => v.length).forEach(v => {
+      out.push(`(${lineToPgn(v)})`);
+      needsNumber = true;
+    });
+  });
+  // Nothing follows the last move, so its lines can only be kept as a comment
+  (moves[moves.length - 1]?.variations || []).filter(v => v.length)
+    .forEach(v => out.push(`{ ${lineToPgn(v).replace(/[{}]/g, "")} }`));
+  return out.join(" ");
+}
+
+function shareReview() {
+  const { result, currentGame: game } = state;
+  if (!result) return;
+  const tags = String(game?.pgn || "").match(/^\s*\[\w+\s+".*"\]\s*$/gm)?.map(t => t.trim()) ||
+    [`[White "${result.white_player || "White"}"]`, `[Black "${result.black_player || "Black"}"]`];
+  const outcome = tags.join("\n").match(/\[Result "([^"]+)"\]/)?.[1] || "*";
+  const name = `${game?.white || "White"}-vs-${game?.black || "Black"}`.replace(/[^\w-]+/g, "-");
+  openShareSheet({
+    pgn: `${tags.join("\n")}\n\n${lineToPgn(result.moves, result.root_variations)} ${outcome}\n`,
+    fen: getActiveMoves()[state.moveIndex]?.fen || getLineRootFen(),
+    filename: `${name}.pgn`,
+  });
+}
+
 // Jump to the next main-line move of a class (optionally one player's), wrapping
 // around at the end. Stays on the current tab so repeated clicks cycle through.
 function jumpToNextClass(cls, color) {
@@ -3497,6 +4037,13 @@ function jumpToNextClass(cls, color) {
 }
 
 function initAnalyzerExtras() {
+  $("btn-continue-review")?.addEventListener("click", continueLastReview);
+  $("btn-more-stats")?.addEventListener("click", e => {
+    const open = $("games-analytics-row").classList.toggle("expanded");
+    e.currentTarget.setAttribute("aria-expanded", String(open));
+    e.currentTarget.textContent = open ? "Fewer stats" : "More stats";
+  });
+
   $("btn-cancel-analysis")?.addEventListener("click", () => {
     cancelRunningAnalysis();
     const label = document.querySelector("#analysis-loading .loading-label");
@@ -3573,6 +4120,8 @@ initPhoneAuth();
 initVoiceCall();
 initLandingPageListeners();
 initAnalyzerExtras();
+initSheets();
+ClubGames.init();
 initNavDrawer();
 $("btn-mobile-show-best")?.classList.toggle("active", !!state.showBestArrow);
 $("chk-show-arrows") && ($("chk-show-arrows").checked = true);
@@ -3689,6 +4238,26 @@ async function chessComFetchWithRetry(url, attempts = 3) {
   throw lastErr || new Error("Chess.com request failed");
 }
 
+function countPgnFullMoves(pgnText) {
+  if (!pgnText) return null;
+  const parts = pgnText.split(/\n\n+/);
+  const body = parts.length > 1 ? parts.slice(1).join("\n") : parts[0];
+  const cleaned = body
+    .replace(/\{[^}]*\}/g, " ")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\$\d+/g, " ");
+  const sans = cleaned.match(/\b(?:[NBRQK]?[a-h]?[1-8]?x?[a-h][1-8](?:=[NBRQ])?[+#]?|O-O(?:-O)?)\b/g);
+  if (!sans || !sans.length) return null;
+  return Math.ceil(sans.length / 2);
+}
+
+function accuracyForSide(accuracies, isWhite) {
+  if (!accuracies || typeof accuracies !== "object") return null;
+  const raw = isWhite ? accuracies.white : accuracies.black;
+  const n = typeof raw === "number" ? raw : parseFloat(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
 async function fetchGamesDirect(username, count = 20) {
   const uname = username.toLowerCase().trim();
   const archivesRes = await chessComFetchWithRetry(`https://api.chess.com/pub/player/${encodeURIComponent(uname)}/games/archives`);
@@ -3712,6 +4281,9 @@ async function fetchGamesDirect(username, count = 20) {
   }
 
   if (!allGames.length) throw new Error("No games found for this user");
+
+  // Sort by end_time so multi-month fetches never drop the newest month.
+  allGames.sort((a, b) => (a.end_time || 0) - (b.end_time || 0));
 
   const result_map = {
     "win": "Win", "checkmated": "Loss", "resigned": "Loss",
@@ -3752,19 +4324,30 @@ async function fetchGamesDirect(username, count = 20) {
       }
     }
 
+    const playerRating = parseInt(player.rating, 10);
+    const opponentRating = parseInt(opponent.rating, 10);
+
     formatted.push({
       white: white.username || "",
       black: black.username || "",
       white_rating: white.rating || "?",
       black_rating: black.rating || "?",
       opponent: opponent.username || "?",
-      opponent_rating: opponent.rating || "?",
+      opponent_rating: Number.isFinite(opponentRating) ? opponentRating : (opponent.rating || "?"),
+      player_rating: Number.isFinite(playerRating) ? playerRating : null,
       player_color: isWhite ? "White" : "Black",
       result: result,
+      result_code: player.result || "",
+      opponent_result_code: opponent.result || "",
       date: date,
+      end_time: end_ts || null,
       opening: opening,
       time_class: g.time_class || "rapid",
       time_control: g.time_control || "",
+      rated: !!g.rated,
+      player_accuracy: accuracyForSide(g.accuracies, isWhite),
+      opponent_accuracy: accuracyForSide(g.accuracies, !isWhite),
+      moves: countPgnFullMoves(pgn_text),
       pgn: pgn_text,
       url: g.url || "",
     });
@@ -4122,21 +4705,35 @@ async function runLocalWasmLiveEval(fen) {
   const over = gameOverLabel(fen);
   if (over) {
     state.liveEvalLines = [];
-    linesList.innerHTML = `<div class="engine-line-item empty">${over}</div>`;
+    setEngineLinesHtml(`<div class="engine-line-item empty">${over}</div>`);
+    linesList.dataset.fen = fen;
+    const explored = getActiveMoves()[state.moveIndex];
+    if (explored?.cls === "variation") {
+      const mated = over.startsWith("Checkmate");
+      const whiteWon = fen.split(" ")[1] === "b";
+      const cp = mated ? (whiteWon ? 10000 : -10000) : 0;
+      recordLiveScore(fen, cp, mated ? formatScore(cp, 0) : "½-½");
+      updateEvalBar(explored.eval_cp, explored.eval_str);
+      updateCoachBubble();
+    }
     return;
   }
 
   // Lines cached from the review for this exact position stay on screen while the
   // live search runs; anything else is stale and gets the placeholder.
   if (linesList.dataset.fen !== fen) {
-    linesList.innerHTML = `<div class="engine-line-item empty">Engine thinking…</div>`;
+    setEngineLinesHtml(`<div class="engine-line-item empty">Engine thinking…</div>`);
   }
 
   const worker = await getStockfishWorker();
 
   const { depth, movetime } = analysisLimitsForMode(state.analysisMode || "normal");
   // evaluateMultiPV stops any in-flight search and waits its turn
-  const rawLines = await evaluateMultiPV(worker, fen, Math.min(depth, 14), Math.min(movetime, 400));
+  const search = () => evaluateMultiPV(worker, fen, Math.min(depth, 14), Math.min(movetime, 400));
+  let rawLines = await search();
+  // The game isn't over, so no lines means the search was cut off (it happens while
+  // the engine is still starting up) — ask once more
+  if (!rawLines.length && seq === liveEvalSeq) rawLines = await search();
   if (seq !== liveEvalSeq) return; // superseded by a newer live eval
   const lines = liveLinesForDisplay(rawLines, fen);
   linesList.dataset.fen = fen;
@@ -4144,6 +4741,21 @@ async function runLocalWasmLiveEval(fen) {
   state.liveEvalLines = lines;
   renderEngineLines(lines);
   updateCoachBubbleWithLiveEval(lines);
+
+  // Rating a move needs the engine's view of the position before it. That is
+  // missing when moves were played faster than the engine could score them.
+  const explored = getActiveMoves()[state.moveIndex];
+  if (explored?.cls === "variation" && explored.fen === fen && !linesBeforeCurrentMove()) {
+    const parent = getParentMove();
+    const beforeFen = parent ? parent.fen : START_FEN;
+    const before = await evaluateMultiPV(worker, beforeFen, Math.min(depth, 14), Math.min(movetime, 400));
+    if (seq !== liveEvalSeq || !before.length) return;
+    const beforeLines = liveLinesForDisplay(before, beforeFen);
+    if (parent) parent.engine_lines = beforeLines;
+    else state.result.root_lines = beforeLines;
+    recordLiveScore(fen, explored.eval_cp, explored.eval_str);
+    updateCoachBubble();
+  }
 
   if ($("chk-show-arrows").checked && !state.result) {
     drawEngineArrows(lines);
@@ -4274,6 +4886,8 @@ function getFlagEmoji(countryCode) {
 }
 
 async function fetchPlayerFlags(whiteName, blackName) {
+  // Club opponents are real names typed in by hand — never send them to Chess.com
+  if (state.currentGame?.club_id) return;
   try {
     const [whiteRes, blackRes] = await Promise.all([
       fetch(`https://api.chess.com/pub/player/${encodeURIComponent(whiteName)}`).then(r => r.json()).catch(() => null),
@@ -4458,6 +5072,12 @@ function updateCoachBubbleWithLiveEval(lines) {
 
     // At the start of the main line the coach shows the review summary — keep it
     if (!move && !isVar) return;
+
+    if (move?.cls === "variation") {
+      recordLiveScore(move.fen, cpWhite, evalStrWhite, topLine.whitePov ? lines : null);
+      updateCoachBubble();
+      return;
+    }
 
     setCoachContent({
       hidden: false,
