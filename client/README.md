@@ -187,7 +187,7 @@ How Android differs from iPhone:
 - **Application ID:** `com.abhisheknagaraja.chesslens`, permanent after the first Play Store upload. The visible name is ChessNow.
 - **Saved games** are in the app's private storage (`files/games/*.pgn`), so no storage permission is needed. They are not visible in a file manager, are left out of Google's cloud backup, and are **deleted on uninstall**. Export to keep them.
 - **Back button and gesture:** `static/js/android-back.js` closes open sheets, then goes up one screen; only the home screen leaves the app. A new screen or sheet that needs its own Back behaviour goes there.
-- **Launcher icon and splash** are made from the iOS app icon. Update `android/app/src/main/res/mipmap-*` if that icon changes.
+- **Launcher icon and splash** are the split pawn from `static/logo.svg`, redrawn in `android/app/src/main/res/drawable/ic_launcher_*.xml`. The PNGs in `mipmap-*` are only for Android 7.
 
 ---
 

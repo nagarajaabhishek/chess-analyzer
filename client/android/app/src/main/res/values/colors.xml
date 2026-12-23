@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#1B1710</color>
+    <!-- Launcher icon and splash, same as static/logo.svg -->
+    <color name="logo_background">#1A120A</color>
     <!-- Same as the bg colour in static/style.css -->
     <color name="app_background">#110C07</color>
 </resources>
