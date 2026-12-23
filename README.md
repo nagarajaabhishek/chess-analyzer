@@ -55,3 +55,11 @@ python3 app.py   # port 5174; loads env from server/.env
 ```
 
 Requires Twilio (and related) secrets — never commit `.env`. Prefer keeping Voice deploys and secrets off any Analyzer static / App Store pipeline.
+
+---
+
+## License
+
+Copyright (C) 2026 Abhishek Nagaraja. ChessNow is free software under the [GNU General Public License v3.0](LICENSE): you can use, study, change and share it, and versions you distribute must stay under the same license.
+
+It includes [Stockfish.js](https://github.com/nmrugg/stockfish.js), based on [Stockfish](https://github.com/official-stockfish/Stockfish), also under GPLv3. Other bundled libraries keep their own licenses.
