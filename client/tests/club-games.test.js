@@ -9,7 +9,7 @@ const { toPgn, fromPgn } = ClubGames;
 const plain = value => JSON.parse(JSON.stringify(value));
 
 const game = {
-  white: "Asha", black: "Ben", event: "Club night", date: "2026-12-23", result: "1-0",
+  white: "Asha", black: "Ben", event: "Club night", description: "Rapid, board 3", date: "2026-12-23", result: "1-0",
   analysis: true, board: "black",
   sans: ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nf6", "Qxf7#"],
 };
@@ -38,6 +38,7 @@ test("names cannot break out of their PGN tag", () => {
   const back = fromPgn("g", toPgn({ ...game, white: 'A"]\n[Result "0-1' }));
   assert.equal(back.result, "1-0");
   assert.equal(back.black, "Ben");
+  assert.equal(back.white, "A') (Result '0-1");
   assert.equal(back.sans.length, game.sans.length);
 });
 
