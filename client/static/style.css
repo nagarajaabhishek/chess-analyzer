@@ -584,38 +584,6 @@ body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
   color: var(--text-2);
   margin-bottom: 60px;
 }
-.features-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 24px;
-}
-.feature-card {
-  background: rgba(36, 26, 15, 0.72);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 32px 24px;
-  transition: all 0.3s ease;
-  text-align: center;
-  backdrop-filter: blur(14px) saturate(1.1);
-  -webkit-backdrop-filter: blur(14px) saturate(1.1);
-}
-.feature-card:hover {
-  border-color: var(--border-2);
-  transform: translateY(-4px);
-  box-shadow: var(--shadow);
-}
-.feature-card h3 {
-  font-size: 17px;
-  font-weight: 600;
-  margin-bottom: 10px;
-  color: var(--text);
-}
-.feature-card p {
-  font-size: 13.5px;
-  color: var(--text-2);
-  line-height: 1.6;
-}
-
 /* Landing page: copy beside a screenshot of the app.
    Hidden at 900px and below, so the narrowest layout here is a 901px tablet. */
 .hero-layout,
@@ -629,9 +597,7 @@ body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
 }
 .hero-layout { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); width: 100%; }
 .landing-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.landing-row--flip .landing-copy { order: 2; }
 .landing-row .section-title { margin-bottom: 16px; line-height: 1.2; text-wrap: balance; }
-.section-title + .features-grid { margin-top: 40px; }
 .landing-shot { margin: 0; }
 .landing-shot img {
   display: block;
@@ -641,7 +607,6 @@ body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
   border-radius: var(--radius);
   box-shadow: var(--shadow-lg);
 }
-.landing-shot--panel { width: 100%; max-width: 400px; justify-self: center; }
 .landing-phones {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 260px));
@@ -683,6 +648,76 @@ body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
 .landing-row .phone-display-section .btn { margin-top: 20px; }
 .landing-row .phone-sub-display { color: var(--text-2); }
 .landing-row .phone-link { font-size: clamp(1.3rem, 2.5vw, 2rem); }
+
+.landing-wide { position: relative; max-width: 1200px; margin: 0 auto; }
+.landing-wide h3 { font-size: 18px; font-weight: 600; color: var(--text); }
+.landing-lead { max-width: 720px; margin-bottom: 44px; }
+.landing-lead .section-title { margin-bottom: 14px; line-height: 1.15; text-wrap: balance; }
+.landing-lead p { font-size: 17px; line-height: 1.6; color: var(--text-2); }
+.landing-wide .btn { text-decoration: none; }
+
+/* Review: two screenshots and the rating key */
+.review-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; align-items: start; }
+.landing-shot figcaption { margin-top: 14px; font-size: 15px; line-height: 1.5; color: var(--text-2); }
+.review-grid .landing-shot img { aspect-ratio: 752 / 960; object-fit: cover; object-position: top; }
+.rating-key ul { list-style: none; margin-top: 8px; }
+.rating-key li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  column-gap: 8px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+.rating-key li:first-child { border-top: 0; }
+.rating-key li > span:first-child { grid-row: span 2; font-size: 18px; }
+.rating-key strong { color: var(--text); font-size: 15px; font-weight: 600; }
+
+.landing-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 28px;
+  margin: 56px 0 36px;
+  list-style: none;
+  counter-reset: step;
+}
+.landing-steps li { counter-increment: step; padding-top: 18px; border-top: 2px solid var(--accent); }
+.landing-steps h3::before { content: counter(step) ". "; color: var(--accent); }
+.landing-steps p,
+.get-grid p { margin-top: 8px; font-size: 15px; line-height: 1.6; color: var(--text-2); }
+
+.local-grid,
+.get-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.local-grid > div,
+.get-grid > div {
+  padding: 28px 30px;
+  background: rgba(36, 26, 15, 0.72);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg);
+}
+.local-grid > div:first-child { border-color: var(--accent); }
+.local-grid ul { list-style: none; margin-top: 12px; }
+.local-grid li { padding: 10px 0; border-top: 1px solid var(--border); font-size: 16px; color: var(--text-2); }
+.local-grid li:first-child { border-top: 0; }
+.get-grid > div { display: flex; flex-direction: column; align-items: flex-start; }
+.get-grid .btn { margin-top: auto; }
+.get-grid p { margin-bottom: 22px; }
+.get-grid .btn-secondary { background: rgba(36, 26, 15, 0.6); border: 1px solid var(--border-2); color: var(--text); }
+.get-grid .btn-secondary:hover { border-color: var(--accent); }
+
+/* Voice: an example turn, written out */
+.talk { display: flex; flex-direction: column; gap: 10px; margin: 0 0 24px; }
+.talk figcaption { margin-bottom: 4px; font-size: 14px; color: var(--text-2); }
+.talk p { max-width: 80%; padding: 12px 18px; border-radius: 18px; font-size: 17px; line-height: 1.4; }
+.talk-you { align-self: flex-end; border-bottom-right-radius: 4px; background: var(--accent); color: var(--on-accent); }
+.talk-thara { align-self: flex-start; border-bottom-left-radius: 4px; background: var(--card-2); color: var(--text); }
+
+.landing-questions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 48px; }
+.landing-questions details { border-bottom: 1px solid var(--border-2); }
+.landing-questions summary { padding: 18px 0; font-size: 17px; font-weight: 600; color: var(--text); cursor: pointer; }
+.landing-questions details p { padding: 0 0 20px; font-size: 16px; line-height: 1.6; color: var(--text-2); }
 
 /* Local Analysis Section */
 .home-analysis-section {
@@ -3904,6 +3939,19 @@ button.engine-line-clickable:focus-visible {
 .game-acc-black { background: var(--good); }
 
 
+.lobby-banner {
+  width: calc(100% - 48px);
+  max-width: 832px;
+  margin: 20px auto 0;
+  padding: 14px 18px;
+  background: rgba(212, 160, 85, 0.14);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
 /* ── Centering Play Lobby View ── */
 #view-play {
   display: flex;
@@ -4453,7 +4501,12 @@ input:focus-visible, button:focus-visible, a:focus-visible, [role="button"]:focu
   color: var(--text);
 }
 /* The same pages shown inside the app */
-#content-body a { color: var(--accent); }
+#content-body a,
+.about-card a { color: var(--accent); }
+#content-body ul, #content-body ol { margin: 0 0 20px; padding-left: 24px; }
+#content-body li { margin-bottom: 8px; font-size: 15px; color: var(--text-2); }
+#content-body p, .about-card p { font-size: 16px; }
+#content-body blockquote { margin: 0 0 24px; padding: 12px 18px; border: 1px solid var(--accent); border-radius: var(--radius); }
 #content-body h2 { margin: 40px 0 16px; }
 #content-body h2:first-child { margin-top: 0; }
 
