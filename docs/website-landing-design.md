@@ -29,5 +29,5 @@ Written 2026-12-23. Covers the landing sections of `#view-home` in `client/stati
 ## Technical notes
 
 - The section classes (`.home-hero`, `.home-features`, `.trust-strip`, `.home-use-cases`, `.home-live-games`) stay, because the phone rule in `style.css` hides the landing page by those names. A new landing section must use one of them.
-- Element ids that `app.js` looks up (`btn-dial-phone`, `phone-number-display`, `btn-home-play`, `sample-call` and so on) stay.
+- Element ids that `app.js` looks up (`btn-dial-phone`, `phone-number-display`, `btn-home-play` and so on) stay.
 - Screenshots are real app screens with made-up players, in `client/static/images/`. They load lazily, so phones don't download them.

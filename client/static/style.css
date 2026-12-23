@@ -673,7 +673,6 @@ body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
 .landing-row .phone-display-section .btn { margin-top: 20px; }
 .landing-row .phone-sub-display { color: var(--text-2); }
 .landing-row .phone-link { font-size: clamp(1.3rem, 2.5vw, 2rem); }
-.landing-row .sample-call { align-items: flex-start; margin-top: 20px; }
 
 /* Local Analysis Section */
 .home-analysis-section {
@@ -4531,60 +4530,6 @@ input:focus-visible, button:focus-visible, a:focus-visible, [role="button"]:focu
 }
 .public-stats strong { color: var(--accent); font-weight: 600; }
 .public-stats.hidden { display: none; }
-
-/* ── Hero sample-call demo (expansion-v2 item 10) ── */
-.sample-call {
-  margin-top: 12px;
-  width: 100%;
-  max-width: var(--hero-stack, 520px);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-.sample-call.hidden { display: none; }
-.btn-sample {
-  background: rgba(36, 26, 15, 0.5);
-  border: 1px solid var(--border);
-  color: var(--text-2);
-  font-size: 13px;
-  padding: 8px 18px;
-  border-radius: 20px;
-  cursor: pointer;
-  transition: border-color 0.2s, color 0.2s, background 0.2s;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-}
-.btn-sample:hover, .btn-sample:focus-visible { border-color: var(--accent); color: var(--accent); }
-.sample-transcript {
-  list-style: none;
-  margin: 12px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  text-align: left;
-}
-.sample-transcript.hidden { display: none; }
-.sample-transcript li {
-  font-size: 13px;
-  line-height: 1.45;
-  padding: 8px 12px;
-  border-radius: 10px;
-  border: 1px solid transparent;
-  background: rgba(255, 255, 255, 0.02);
-  color: var(--text-2);
-  transition: border-color 0.25s, color 0.25s;
-}
-.sample-transcript li[data-who="thara"] { background: var(--accent-glow); }
-.sample-transcript li.speaking { border-color: var(--accent); color: #fff; }
-.sample-transcript .who {
-  display: block;
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--accent);
-  margin-bottom: 2px;
-}
 
 /* ── Analyzer upgrades ── */
 /* .loading-meta base styles live with .loading-screen above */
