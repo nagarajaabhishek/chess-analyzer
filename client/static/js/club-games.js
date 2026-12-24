@@ -1,6 +1,6 @@
 /* ═══════════════════════════════════════════════════════
    ChessNow — Club games
-   Record over-the-board games with the engine off, keep them on this device,
+   Record over-the-board games with the engine off or import them as PGN, keep them on this device,
    and open the normal review only when analysis is switched on.
    Loaded before app.js; uses its helpers ($, escapeHtml, showView…) at call time.
 ═══════════════════════════════════════════════════════ */
@@ -50,8 +50,10 @@ window.ClubGames = (() => {
 
   // ── PGN <-> game ────────────────────────────────────
   // PGN tags are one line in double quotes; swap what would break them for look-alikes
-  const cleanTag = s => String(s || "").replace(/"/g, "'").replace(/\[/g, "(").replace(/\]/g, ")")
+  const cleanTag = s => String(s || "").replace(/\\?"/g, "'").replace(/\[/g, "(").replace(/\]/g, ")")
     .replace(/[\\\s]+/g, " ").trim();
+  // Tags kept in their own fields; anything else in an imported game is carried along
+  const OWN_TAGS = ["Event", "Date", "White", "Black", "Result", "Description", "ChessNowAnalysis", "ChessNowBoard"];
   const today = () => {
     const d = new Date();
     return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
@@ -60,33 +62,52 @@ window.ClubGames = (() => {
   function toPgn(game, { internal = false } = {}) {
     const tags = {
       Event: cleanTag(game.event) || "?",
-      Site: "?",
+      Site: cleanTag(game.extra?.Site) || "?",
       Date: (game.date || "????-??-??").replace(/-/g, "."),
-      Round: "?",
+      Round: cleanTag(game.extra?.Round) || "?",
       White: cleanTag(game.white) || "White",
       Black: cleanTag(game.black) || "Black",
       Result: game.result,
     };
     if (game.description) tags.Description = cleanTag(game.description);
+    Object.entries(game.extra || {}).forEach(([k, v]) => { tags[k] = tags[k] || cleanTag(v); });
     if (internal) {
       tags.ChessNowAnalysis = game.analysis ? "on" : "off";
       tags.ChessNowBoard = game.board;
     }
-    const chess = new Chess();
-    game.sans.forEach(san => chess.move(san));
+    let moves = game.body; // as imported, with its clock times and comments
+    if (!moves || game.bodySans !== game.sans.join(" ")) {
+      const chess = new Chess();
+      game.sans.forEach(san => chess.move(san));
+      moves = chess.pgn();
+    }
     const head = Object.entries(tags).map(([k, v]) => `[${k} "${v}"]`).join("\n");
-    return `${head}\n\n${[chess.pgn(), game.result].filter(Boolean).join(" ")}\n`;
+    return `${head}\n\n${[moves, game.result].filter(Boolean).join(" ")}\n`;
   }
 
-  function fromPgn(id, text) {
+  /** Moves of a PGN body without checking them: fast enough for a long list. */
+  function readSans(body) {
+    let moves = body.replace(/\{[^}]*\}/g, " ").replace(/;.*$/gm, " ");
+    for (let before = ""; before !== moves;) { before = moves; moves = moves.replace(/\([^()]*\)/g, " "); }
+    return moves.replace(/\$\d+|\d+\.+/g, " ").split(/\s+/).filter(m => /^[a-hKQRBNO]/.test(m));
+  }
+
+  /** `check: false` trusts moves that were checked when the game was saved. */
+  function fromPgn(id, text, { check = true } = {}) {
     const tags = {};
     const body = String(text || "").replace(/^\s*\[(\w+)\s+"(.*)"\]\s*$/gm, (_, k, v) => { tags[k] = v; return ""; }).trim();
     const known = v => (v && !/^\?/.test(v) ? v : "");
     const chess = new Chess();
-    const hasMoves = /\d+\./.test(body);
+    const hasMoves = /\d+\.|^[a-hKQRBNO]/.test(body); // some pasted games have no move numbers
+    const damaged = !text || (check && hasMoves && !chess.load_pgn(body));
+    const sans = check ? chess.history() : readSans(body);
+    const extra = { ...tags };
+    OWN_TAGS.forEach(k => delete extra[k]);
     return {
       id,
-      damaged: !text || (hasMoves && !chess.load_pgn(body)),
+      extra,
+      body: body.replace(/\s*(1-0|0-1|1\/2-1\/2|\*)$/, ""),
+      damaged,
       white: tags.White || "White",
       black: tags.Black || "Black",
       event: known(tags.Event),
@@ -95,8 +116,71 @@ window.ClubGames = (() => {
       result: RESULTS.includes(tags.Result) ? tags.Result : "*",
       analysis: tags.ChessNowAnalysis === "on",
       board: tags.ChessNowBoard === "black" ? "black" : "white",
-      sans: chess.history(),
+      sans,
+      bodySans: sans.join(" "), // `body` is only good while the moves are unchanged
     };
+  }
+
+  /** Split a PGN file into games: tags after moves start the next one. */
+  function splitPgn(text) {
+    const games = [];
+    let lines = [];
+    let inMoves = false;
+    String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/).forEach(line => {
+      const isTag = /^\s*\[\w+\s+"/.test(line);
+      if (isTag && inMoves) { games.push(lines.join("\n")); lines = []; inMoves = false; }
+      if (!isTag && line.trim()) inMoves = true;
+      lines.push(line);
+    });
+    if (inMoves) games.push(lines.join("\n"));
+    return games;
+  }
+
+  const sameGame = g => [g.white, g.black, g.date, g.sans.join(" ").replace(/[+#!?]/g, "")].join("|");
+
+  /**
+   * Add every game in a PGN to My games, skipping ones already there.
+   * Returns { ids, added, duplicates, unreadable, full }; `ids` covers added and duplicates.
+   */
+  async function importPgn(text, { analysis = false, board: side, onProgress } = {}) {
+    await saving;
+    const known = new Map();
+    for (const id of await store.ids()) {
+      const saved = fromPgn(id, await store.read(id).catch(() => null), { check: false });
+      if (!saved.damaged) known.set(sameGame(saved), id);
+    }
+    const out = { ids: [], added: 0, duplicates: 0, unreadable: 0, full: false };
+    const parts = splitPgn(text);
+    const stamp = `${today()}-${Date.now().toString(36)}`;
+    const me = (state.username || localStorage.getItem(LAST_USERNAME_KEY) || "").toLowerCase();
+    for (let i = 0; i < parts.length; i++) {
+      if (i % 10 === 0) {
+        onProgress?.(i, parts.length);
+        await new Promise(r => setTimeout(r)); // let the screen update
+      }
+      const pgn = normalizePgn(parts[i]);
+      const g = fromPgn(`${stamp}-${i}`, pgn);
+      // Games from a set-up position can't be replayed from move one
+      if (g.damaged || !g.sans.length || g.extra.FEN) { out.unreadable++; continue; }
+      const end = new Chess();
+      g.sans.forEach(san => end.move(san));
+      g.result = pgnResult(g.result, pgn, end);
+      const key = sameGame(g);
+      if (known.has(key)) { out.duplicates++; out.ids.push(known.get(key)); continue; }
+      g.analysis = analysis;
+      g.board = side || (me && g.black.toLowerCase() === me ? "black" : "white");
+      try {
+        await store.write(g.id, toPgn(g, { internal: true }));
+      } catch (err) {
+        console.error("Saving an imported game failed", err);
+        out.full = true;
+        break;
+      }
+      known.set(key, g.id);
+      out.ids.push(g.id);
+      out.added++;
+    }
+    return out;
   }
 
   // ── Recording ───────────────────────────────────────
@@ -273,16 +357,49 @@ window.ClubGames = (() => {
   }
   const reviewPrefix = id => `club_${id}_`;
 
+  // The moves are part of the id: a corrected game must not reopen its old review
+  const reviewId = g => reviewPrefix(g.id) + hash(g.sans.join(" "));
+
   function openReview() {
     const pgn = toPgn(game);
     const reviewed = gameFromPgn(pgn);
-    // The moves are part of the id: a corrected game must not reopen its old review
-    reviewed.id = reviewed.url = reviewPrefix(game.id) + hash(game.sans.join(" "));
+    reviewed.id = reviewed.url = reviewId(game);
     reviewed.club_id = game.id;
-    reviewed.opening = game.event || "Club game";
+    const { ECOUrl, Opening } = game.extra || {};
+    if (!ECOUrl && !Opening) reviewed.opening = game.event || "Club game";
     reviewed.player_color = game.board === "black" ? "Black" : "White";
     state.games = state.games || [];
     startAnalysis(reviewed);
+  }
+
+  /** Keep the game under review in My games, along with its finished review and variations. */
+  async function saveReviewed(reviewed) {
+    const { ids, added, full } = await importPgn(reviewed.pgn, {
+      analysis: true, board: reviewed.player_color === "Black" ? "black" : "white",
+    });
+    if (full) return "There's no storage space left on this device.";
+    if (!ids.length) return "This game can't be saved.";
+    if (!added) return "Already in My games";
+    const saved = fromPgn(ids[0], await store.read(ids[0]));
+    const from = `${ReviewMath.REVIEW_CACHE_PREFIX}${reviewed.url || reviewed.id}_`;
+    const to = `${ReviewMath.REVIEW_CACHE_PREFIX}${reviewId(saved)}_`;
+    try {
+      Object.keys(localStorage).filter(k => k.startsWith(from))
+        .forEach(k => localStorage.setItem(to + k.slice(from.length),
+          JSON.stringify({ ...JSON.parse(localStorage.getItem(k)), game_id: reviewId(saved) })));
+    } catch (_) { /* out of space: the game is saved and can be analysed again */ }
+    return "Saved to My games";
+  }
+
+  /** Home screen PGN: keep it in My games, then review it (or list them, if several). */
+  async function importAndReview(text) {
+    const { ids } = await importPgn(text, { analysis: true });
+    if (!ids.length) return false;
+    if (ids.length > 1) { window.location.hash = "my-games"; return true; }
+    game = fromPgn(ids[0], await store.read(ids[0]));
+    localStorage.setItem(OPEN_KEY, game.id);
+    await setAnalysis(true);
+    return true;
   }
 
   async function setAnalysis(on) {
@@ -368,7 +485,12 @@ window.ClubGames = (() => {
 
   async function open(id) {
     await saving;
-    game = fromPgn(id, await store.read(id));
+    const opened = fromPgn(id, await store.read(id));
+    if (opened.damaged) {
+      window.alert("This game's file can't be read. It may have been changed outside ChessNow.");
+      return;
+    }
+    game = opened;
     localStorage.setItem(OPEN_KEY, id);
     if (game.analysis && game.sans.length) openReview();
     else window.location.hash = "record";
@@ -383,7 +505,7 @@ window.ClubGames = (() => {
       : "Saved in this browser on this device. Clearing site data deletes them.";
     try {
       const ids = await store.ids();
-      list = await Promise.all(ids.map(async id => fromPgn(id, await store.read(id).catch(() => null))));
+      list = await Promise.all(ids.map(async id => fromPgn(id, await store.read(id).catch(() => null), { check: false })));
       list.sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
       renderList();
     } catch (err) {
@@ -433,6 +555,7 @@ window.ClubGames = (() => {
       state.currentGame = state.result = null;
       sessionStorage.removeItem(ACTIVE_REVIEW_KEY);
     }
+    if (state.interruptedGame?.club_id === id) state.interruptedGame = null;
     if (localStorage.getItem(OPEN_KEY) === id) localStorage.removeItem(OPEN_KEY);
     if (game?.id === id) game = null;
     list = list.filter(x => x.id !== id);
@@ -441,7 +564,59 @@ window.ClubGames = (() => {
 
   const fileName = g => `${g.white} vs ${g.black} ${g.date}`.replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-") + ".pgn";
 
+  // ── Import sheet ────────────────────────────────────
+  let importing = false;
+
+  async function runImport(readText) {
+    if (importing) return;
+    importing = true;
+    const say = t => { $("import-status").textContent = t; };
+    const buttons = $("import-sheet").querySelectorAll("button");
+    buttons.forEach(b => { b.disabled = true; });
+    try {
+      const r = await importPgn(await readText(), {
+        onProgress: (done, all) => say(all > 10 ? `Importing ${done} of ${all}…` : "Importing…"),
+      });
+      const games = n => `${n} ${n === 1 ? "game" : "games"}`;
+      say([
+        r.added || r.duplicates || r.unreadable ? `${games(r.added)} added.` : "No games found. Check that this is a PGN.",
+        r.duplicates && `${games(r.duplicates)} already saved.`,
+        r.unreadable && `${games(r.unreadable)} couldn't be read.`,
+        r.full && "The rest didn't fit: there's no storage space left.",
+      ].filter(Boolean).join(" "));
+      if (r.added) $("import-text").value = "";
+      await showList();
+    } catch (err) {
+      console.error("Import failed", err);
+      say("That couldn't be imported. Try the file again, or paste the PGN.");
+    } finally {
+      importing = false;
+      buttons.forEach(b => { b.disabled = false; });
+    }
+  }
+
+  function initImport() {
+    const close = () => { if (!importing) $("import-sheet").classList.add("hidden"); };
+    $("my-games-import").addEventListener("click", () => {
+      $("import-status").textContent = "";
+      $("import-sheet").classList.remove("hidden");
+    });
+    $("import-close").addEventListener("click", close);
+    $("import-sheet").addEventListener("click", e => { if (e.target === e.currentTarget) close(); });
+    document.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+    $("import-choose").addEventListener("click", () => $("import-file").click());
+    $("import-file").addEventListener("change", async e => {
+      const chosen = [...e.target.files];
+      if (chosen.length) {
+        await runImport(async () => (await Promise.all(chosen.map(f => f.text()))).join("\n\n"));
+      }
+      e.target.value = "";
+    });
+    $("import-paste").addEventListener("click", () => runImport(async () => $("import-text").value));
+  }
+
   function init() {
+    initImport();
     $("btn-home-record").addEventListener("click", newGame);
     $("my-games-new").addEventListener("click", newGame);
     $("my-games-search").addEventListener("input", renderList);
@@ -493,5 +668,5 @@ window.ClubGames = (() => {
 
   const count = async () => (await store.ids()).length;
 
-  return { init, count, showRecord, showList, turnAnalysisOff, toPgn, fromPgn };
+  return { init, count, showRecord, showList, turnAnalysisOff, importPgn, importAndReview, saveReviewed, toPgn, fromPgn };
 })();
