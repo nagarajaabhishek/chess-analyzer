@@ -54,6 +54,8 @@ else:
     print("💾  Connected to Local SQLite Database.")
 
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+# Hosted databases drop idle connections; without this the first call after a quiet spell fails.
+app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
 db.init_app(app)
 
 with app.app_context():
@@ -1288,8 +1290,9 @@ def voice_caller(view_func):
         try:
             return view_func(*args, **kwargs)
         except Exception:
+            app.logger.exception("Voice request %r failed", request.path)
             request.turn_result = "error"
-            raise
+            return _apologise()
         finally:
             _log_turn(started)
 
@@ -1312,6 +1315,16 @@ def voice_caller(view_func):
         request.caller_phone = _caller_key(request.values.get("From", ""), request.call_sid)
         return twilio_webhook(logged)(*args, **kwargs)
     return wrapper
+
+
+def _apologise():
+    """The reply when the server fails. An error page would make Twilio drop the call."""
+    failures = request.args.get("failed", 0, type=int) + 1
+    if failures >= 3:
+        return make_twiml_response("<Say>Sorry, something is wrong on my side. "
+                                   "Please call back a little later. Goodbye.</Say><Hangup/>")
+    return make_twiml_response("<Say>Sorry, something went wrong on my side. Let me check the board.</Say>"
+                               f"<Redirect>/api/voice?failed={failures}</Redirect>")
 
 
 def _caller_key(from_number, call_sid):
@@ -2063,6 +2076,28 @@ def _thara_move(engine, board, rating):
     return engine.play(board, chess.engine.Limit(time=0.15)).move
 
 
+def _think(board, rating):
+    """Thara's move, or None if the engine cannot be used. Starting it can fail once in a while."""
+    path = find_stockfish()
+    if not path:
+        print("Stockfish backend not found")
+        return None
+    for _ in range(2):
+        try:
+            with chess.engine.SimpleEngine.popen_uci(path) as engine:
+                return _thara_move(engine, board, rating)
+        except Exception as e:
+            print(f"Stockfish engine error: {e}")
+    return None
+
+
+def _still_at(game, board):
+    """Whether the game is open and still in this position. Needs the live-games lock; use it
+    before saving a move to a Thara game, which another request may have changed meanwhile."""
+    db.session.refresh(game)
+    return game.result == "*" and _board_from_pgn(game.pgn).move_stack == board.move_stack
+
+
 def _weak_move(engine, board, rating):
     """Misjudge every legal move by a random error and play the one that then looks best.
 
@@ -2384,7 +2419,7 @@ def _log_turn(started):
 
 
 def _touch_call_log(phone_clean, game_id=None):
-    """Upsert the CallLog row for the current Twilio webhook.
+    """Upsert the CallLog row for the current Twilio webhook. True if the call is new.
 
     First webhook of a call creates the row; every later webhook bumps ended_at so
     duration can be estimated even if the status callback never fires. Must be
@@ -2392,10 +2427,11 @@ def _touch_call_log(phone_clean, game_id=None):
     """
     call_sid = request.call_sid
     if not call_sid:
-        return
+        return False
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     log = db.session.execute(select(CallLog).filter_by(call_sid=call_sid)).scalars().first()
-    if not log:
+    is_new = not log
+    if is_new:
         web, guest = request.is_web_call, _is_guest(phone_clean)
         prior_calls = db.session.execute(
             select(func.count(CallLog.id)).filter(CallLog.phone_number == phone_clean, PHONE_CALLS)
@@ -2408,6 +2444,7 @@ def _touch_call_log(phone_clean, game_id=None):
     if game_id and not log.game_id:
         log.game_id = game_id
     db.session.commit()
+    return is_new
 
 
 def _bump_call_stats(moves=0, retries=0, confirms=0):
@@ -2773,7 +2810,8 @@ def voice_call():
     phone_clean = request.caller_phone
 
     with app.app_context():
-        _touch_call_log(phone_clean)
+        # Say where the game stands to someone who calls back or may have missed a reply
+        resuming = _touch_call_log(phone_clean) or any(k in request.values for k in ("resume", "failed"))
 
         user = db.session.get(User, phone_clean)
         is_new_user = False
@@ -2878,40 +2916,38 @@ def voice_call():
         bot_played_san = None
         bot_commentary = None
         if game.source == "voice_bot" and board.turn == bot_color:
-            sf_path = find_stockfish()
-            if sf_path:
-                try:
-                    with chess.engine.SimpleEngine.popen_uci(sf_path) as engine:
-                        ai_move = _thara_move(engine, board, game.bot_elo or 1500)
-                        bot_played_san = board.san(ai_move)
-                        board.push(ai_move)
-                        _save_pgn(game, board)
-                        db.session.commit()
+            ai_move = _think(board, game.bot_elo or 1500)
+            if not ai_move:
+                return make_twiml_response("<Say>Sorry, I can't work out my move right now. Your game is saved. "
+                                           "Please call back a little later. Goodbye.</Say><Hangup/>")
+            with _live_games():
+                if not _still_at(game, board):  # another request was faster
+                    return make_twiml_response("<Redirect>/api/voice?resume=1</Redirect>")
+                bot_played_san = board.san(ai_move)
+                board.push(ai_move)
+                _save_pgn(game, board)
+                db.session.commit()
 
-                        # Generate AI commentary for bot persona
-                        player_move_san = None
-                        if len(board.move_stack) >= 2:
-                            temp_board = board.copy()
-                            temp_board.pop()  # Undo bot's move
-                            player_move_obj = temp_board.move_stack[-1] if temp_board.move_stack else None
-                            if player_move_obj:
-                                temp_board.pop()  # Undo player's move to get SAN
-                                player_move_san = temp_board.san(player_move_obj)
-                        
-                        bot_commentary = generate_bot_commentary(
-                            bot_elo=game.bot_elo or 1500,
-                            player_move=player_move_san,
-                            bot_move=bot_played_san,
-                            commentary_style=game.commentary_style or "formal"
-                        )
+            # Generate AI commentary for bot persona
+            player_move_san = None
+            if len(board.move_stack) >= 2:
+                temp_board = board.copy()
+                temp_board.pop()  # Undo bot's move
+                player_move_obj = temp_board.move_stack[-1] if temp_board.move_stack else None
+                if player_move_obj:
+                    temp_board.pop()  # Undo player's move to get SAN
+                    player_move_san = temp_board.san(player_move_obj)
 
-                        if board.is_game_over():
-                            prefix_speech = bot_commentary if bot_commentary else f"I play {_san_to_speech(bot_played_san)}."
-                            return make_twiml_game_over_response(board, game, phone_clean, prefix=prefix_speech)
-                except Exception as e:
-                    print(f"Stockfish engine error: {e}")
-            else:
-                print("Stockfish backend not found")
+            bot_commentary = generate_bot_commentary(
+                bot_elo=game.bot_elo or 1500,
+                player_move=player_move_san,
+                bot_move=bot_played_san,
+                commentary_style=game.commentary_style or "formal"
+            )
+
+            if board.is_game_over():
+                prefix_speech = bot_commentary if bot_commentary else f"I play {_san_to_speech(bot_played_san)}."
+                return make_twiml_game_over_response(board, game, phone_clean, prefix=prefix_speech)
 
         if is_start_of_game and confirm_msg and not bot_played_san:
             msg = f"{confirm_msg} What is your first move?"
@@ -2947,7 +2983,7 @@ def voice_call():
                 else:
                     bot_move_speech = _san_to_speech(bot_played_san)
                     msg = f"I play {bot_move_speech}."
-            elif request.values.get("resume"):  # a new web call, or one that lost a reply
+            elif resuming:
                 msg = f"This is your game against {game.black_player if user_color == 'white' else game.white_player}."
                 if board.move_stack:
                     msg += f" My last move was {_last_move_to_speech(board)}."
@@ -3073,26 +3109,29 @@ def _pending_prompt(game, board, phone_clean):
 
 def _play_move(game, board, move, phone_clean):
     """Play a legal move for the caller, save it and say so."""
-    played = _san_to_speech(board.san(move))
-    board.push(move)
-    _clear_pending(game)
-    heard = _heard()
-    if game.source == "voice_bot":
-        game.draw_offered_by = None  # a new position: Thara may think about a draw again
-    elif heard and heard.offer and _offer_from_friend(game, phone_clean):
-        game.draw_offered_by = None  # playing on declines the offer, but only one they have heard
+    with _live_games():
+        if game.source == "voice_bot" and not _still_at(game, board):
+            return make_twiml_response("<Redirect>/api/voice?resume=1</Redirect>")
+        played = _san_to_speech(board.san(move))
+        board.push(move)
+        _clear_pending(game)
+        heard = _heard()
+        if game.source == "voice_bot":
+            game.draw_offered_by = None  # a new position: Thara may think about a draw again
+        elif heard and heard.offer and _offer_from_friend(game, phone_clean):
+            game.draw_offered_by = None  # playing on declines the offer, but only one they have heard
 
-    if board.is_game_over():
-        reply = make_twiml_game_over_response(board, game, phone_clean, prefix=f"Ok, you played {played}.")
+        if board.is_game_over():
+            reply = make_twiml_game_over_response(board, game, phone_clean, prefix=f"Ok, you played {played}.")
+            _bump_call_stats(moves=1)
+            return reply
+
+        _save_pgn(game, board)
+        db.session.commit()
         _bump_call_stats(moves=1)
-        return reply
-
-    _save_pgn(game, board)
-    db.session.commit()
-    _bump_call_stats(moves=1)
-    if game.source == "voice_pvp":
-        return _friend_say(game, board, phone_clean, f"Ok, you played {played}.")
-    return _say_and_continue(f"Ok, you played {played}.")
+        if game.source == "voice_pvp":
+            return _friend_say(game, board, phone_clean, f"Ok, you played {played}.")
+        return _say_and_continue(f"Ok, you played {played}.")
 
 
 def _follow_interpretation(game, board, phone_clean, reading):
@@ -3353,13 +3392,17 @@ def process_voice_move():
             return _offer_thara_a_draw(game, board, phone_clean)
 
         if command == "takeback":
+            position = board.copy()
             plies_to_undo = min(2, len(board.move_stack))
             for _ in range(plies_to_undo):
                 board.pop()
-            _save_pgn(game, board)
-            _clear_pending(game)
-            game.draw_offered_by = None
-            db.session.commit()
+            with _live_games():
+                if not _still_at(game, position):
+                    return make_twiml_response("<Redirect>/api/voice?resume=1</Redirect>")
+                _save_pgn(game, board)
+                _clear_pending(game)
+                game.draw_offered_by = None
+                db.session.commit()
             return _say_and_continue("Move taken back.")
 
         reading = speech_moves.interpret(speech, board)
@@ -3367,7 +3410,10 @@ def process_voice_move():
             return _follow_interpretation(game, board, phone_clean, reading)
 
         _bump_call_stats(retries=1)
-        say_msg = f"Sorry, {speech} is not a legal move. Let's try again."
+        if len(speech.split()) > 6:  # talk in the room rather than a move
+            say_msg = "Sorry, I didn't hear a move. Let's try again."
+        else:
+            say_msg = f"Sorry, {speech} is not a legal move. Let's try again."
         return make_twiml_response(f"<Say>{_xml_escape(say_msg)}</Say><Redirect>/api/voice</Redirect>")
 
 

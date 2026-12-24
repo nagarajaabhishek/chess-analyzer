@@ -23,7 +23,7 @@ def test_move_is_answered_and_saved(phone, seed, played):
 
 def test_game_resumes_on_the_next_call(phone, seed, played):
     gid = seed("e4 e5")
-    assert "It is your turn" in phone().call()
+    assert "This is your game against" in phone().call()
     phone().say("knight f3")
     assert played(gid)[:3] == ["e2e4", "e7e5", "g1f3"]
 

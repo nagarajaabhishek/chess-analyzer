@@ -46,7 +46,9 @@ def test_turns_do_not_hold_words_or_numbers(phone, seed):
     seed("e4 e5")
     phone().say("knight f3")
     for t in db.session.query(CallTurn):
-        assert not any(w in str(vars(t)).lower() for w in ("knight", "f3", "5550001111"))
+        assert set(vars(t)) - {"_sa_instance_state"} == {
+            "id", "call_sid", "created_at", "step", "result", "confidence", "server_ms"}
+        assert t.step in ("voice", "process_move") and t.result in ("played", "other")
 
 
 def test_an_answer_to_a_question_is_one_turn(phone, seed):

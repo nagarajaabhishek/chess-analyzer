@@ -71,7 +71,7 @@ The voice section moves to `client/static/js/voice-call.js`, with a pure functio
 
 - **iPhone app:** it bundles the page without a server address, so its Call button cannot reach the server. It needs a server address and its origin allowed. Until then: hide the button in the app.
 - Playing without signing in (see the system design).
-- Callers with a hidden number still share one player on the phone line (see the system design).
+
 - `claude/website-bugs-68d000` changes two places in the voice section (checks the reply status). This design covers both, so the merge keeps this version.
 
 ## 6. Decisions approved by the owner
