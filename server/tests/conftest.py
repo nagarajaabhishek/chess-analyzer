@@ -42,6 +42,9 @@ def digits(phone):
 class FakeEngine:
     """Plays the first legal move in UCI order, so replies are repeatable."""
 
+    white_cp = 0  # its opinion of every position, for draw offers
+    calls = []    # what it was asked to do
+
     def __enter__(self):
         return self
 
@@ -49,10 +52,19 @@ class FakeEngine:
         return False
 
     def configure(self, options):
-        pass
+        self.calls.append(options)
 
     def play(self, board, limit):
+        self.calls.append(limit)
         return chess.engine.PlayResult(min(board.legal_moves, key=lambda m: m.uci()), None)
+
+    def analyse(self, board, limit, multipv=None):
+        self.calls.append(limit)
+        if multipv is None:
+            return {"score": chess.engine.PovScore(chess.engine.Cp(self.white_cp), chess.WHITE)}
+        moves = sorted(board.legal_moves, key=lambda m: m.uci())
+        return [{"score": chess.engine.PovScore(chess.engine.Cp(-i), board.turn), "pv": [m]}
+                for i, m in enumerate(moves[:multipv])]
 
 
 class Phone:
@@ -117,6 +129,8 @@ def isolated(monkeypatch):
     monkeypatch.setattr("requests.sessions.Session.request", blocked)
     monkeypatch.setattr(server, "find_stockfish", lambda: "fake-stockfish")
     monkeypatch.setattr(chess.engine.SimpleEngine, "popen_uci", lambda *a, **k: FakeEngine())
+    monkeypatch.setattr(FakeEngine, "calls", [])
+    monkeypatch.setattr(server.random, "gauss", lambda mean, spread: mean)  # no mistakes unless a test wants them
     for store in (server.session_tokens, server.pending_otps, server.otp_rate_limits):
         store.clear()
     with server.app.app_context():

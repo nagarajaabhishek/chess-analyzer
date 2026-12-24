@@ -1736,17 +1736,20 @@ def _abort_game(game, *told):
 def _finish_game(game, board, result, termination, phone_clean=None):
     """End a rated game: moves, result and all ratings in one commit, and only once.
 
-    `phone_clean` is the player who hears it now. Returns their rating change as speech.
+    `phone_clean` is the player who hears it now. Returns their rating change as speech,
+    or None if another request had already ended the game.
     """
-    if game.result != "*":
-        return ""
-    _save_pgn(game, board, result, termination)
-    game.result = result
-    game.draw_offered_by = None
-    _clear_pending(game)
-    _tell_only(game, phone_clean)
-    changes = _apply_ratings(game, result)
-    db.session.commit()
+    with _live_games():
+        db.session.refresh(game)
+        if game.result != "*":
+            return None
+        _save_pgn(game, board, result, termination)
+        game.result = result
+        game.draw_offered_by = None
+        _clear_pending(game)
+        _tell_only(game, phone_clean)
+        changes = _apply_ratings(game, result)
+        db.session.commit()
     if phone_clean not in changes:
         return ""
     old, new = changes[phone_clean]
@@ -1942,6 +1945,8 @@ def _ask_to_play(speech, question="Would you like to play another game?"):
 def _end_game_for_caller(game, board, result, termination, phone_clean, speech, summary):
     """Finish the game, text this caller the recap and tell them. `summary` is for the text."""
     rating_change = _finish_game(game, board, result, termination, phone_clean)
+    if rating_change is None:  # e.g. a double click: the first request told and texted them
+        return _ask_to_play("This game is over.")
     send_postgame_sms(phone_clean, game.id, summary, len(board.move_stack))
     if game.source == "voice_pvp":
         return _ask_to_play(speech + rating_change, "Would you like to play a game against me, Thara?")
@@ -1959,6 +1964,87 @@ def make_twiml_game_over_response(board, game, phone_clean, prefix=""):
         speech = ("Stalemate. The game is a draw." if board.is_stalemate() else "The game has ended in a draw.") + " Good game, well played."
         summary = "Your game was a draw."
     return _end_game_for_caller(game, board, result, "normal", phone_clean, f"{prefix} {speech}".strip(), summary)
+
+
+# ── Thara: how strong she plays and when she takes a draw ──
+
+STOCKFISH_MIN_ELO = 1320  # the weakest level Stockfish offers itself
+THARA_MIN_RATING, THARA_MAX_RATING = 600, 3190
+THARA_DRAW_MIN_MOVES = 20      # by each side, before she considers a draw
+THARA_DRAW_MAX_ADVANTAGE = 50  # centipawns; if she is further ahead she plays on
+MATE_CP = 10000
+
+
+def _thara_move(engine, board, rating):
+    """The move Thara plays at this rating."""
+    if chess.popcount(board.occupied_co[not board.turn]) == 1:
+        # Against a bare king, weakened play cannot even mate with an extra queen.
+        return engine.play(board, chess.engine.Limit(depth=12)).move
+    if rating < STOCKFISH_MIN_ELO:
+        return _weak_move(engine, board, rating)
+    try:
+        engine.configure({"UCI_LimitStrength": True, "UCI_Elo": min(rating, THARA_MAX_RATING)})
+    except chess.engine.EngineError as e:  # an older Stockfish with other limits: still make a move
+        print(f"⚠️ Stockfish strength setting failed: {e}")
+    return engine.play(board, chess.engine.Limit(time=0.15)).move
+
+
+def _weak_move(engine, board, rating):
+    """Misjudge every legal move by a random error and play the one that then looks best.
+
+    The spread was fitted in engine games: it gives 1200, 1000 and 800 about the right
+    distance from Stockfish's own 1320. The depth is fixed so that strength does not
+    depend on how fast the server is.
+    """
+    spread = 135 + 0.2 * (STOCKFISH_MIN_ELO - rating)
+    lines = engine.analyse(board, chess.engine.Limit(depth=4), multipv=board.legal_moves.count())
+
+    def looks(line):
+        score = line["score"].relative.score(mate_score=MATE_CP)
+        return max(-1000, min(1000, score)) + random.gauss(0, spread), score
+
+    return max(lines, key=looks)["pv"][0]
+
+
+def _thara_takes_draw(board, thara_color):
+    """Whether Thara is at most slightly better. Without an engine she plays on."""
+    path = find_stockfish()
+    if not path:
+        return False
+    try:
+        with chess.engine.SimpleEngine.popen_uci(path) as engine:
+            info = engine.analyse(board, chess.engine.Limit(time=0.2))
+        return info["score"].pov(thara_color).score(mate_score=MATE_CP) <= THARA_DRAW_MAX_ADVANTAGE
+    except Exception as e:
+        print(f"Draw evaluation error: {e}")
+        return False
+
+
+def _offer_thara_a_draw(game, board, phone_clean):
+    """Answer a draw offer. The engine runs first, without the live-games lock."""
+    accepted, reply = False, "No, thank you. I'd like to play on."
+    if board.can_claim_draw():  # by repetition or the fifty-move rule, also with the next move
+        accepted = True
+    elif game.draw_offered_by:
+        reply = "I'd still like to play on."
+    elif len(board.move_stack) < 2 * THARA_DRAW_MIN_MOVES:
+        reply = "It's a bit early for a draw. Let's play on."
+    else:
+        thara_color = chess.BLACK if _caller_color(game, phone_clean) == "white" else chess.WHITE
+        accepted = _thara_takes_draw(board, thara_color)
+
+    with _live_games():
+        db.session.refresh(game)
+        if game.result != "*":
+            return _ask_to_play("This game is over.")
+        if _board_from_pgn(game.pgn).move_stack != board.move_stack:
+            return make_twiml_response("<Redirect>/api/voice</Redirect>")  # a move came in between
+        if accepted:
+            return _end_game_for_caller(game, board, "1/2-1/2", "agreement", phone_clean,
+                                        "Draw agreed. The game is over.", "You agreed a draw.")
+        game.draw_offered_by = phone_clean  # remembers that she said no in this position
+        db.session.commit()
+    return make_twiml_response(f"<Say>{_xml_escape(reply)}</Say><Redirect>/api/voice</Redirect>")
 
 
 # ── Friend games: what each player hears ──
@@ -2621,6 +2707,7 @@ def voice_call():
                 else:
                     player_rating = user.elo or 1000
                     bot_elo = player_rating + random.randint(-20, 20)
+                bot_elo = max(THARA_MIN_RATING, min(THARA_MAX_RATING, bot_elo))
 
                 bot_name = f"Thara ({bot_elo})"
                 personality = request.values.get("personality", request.args.get("personality", "formal"))
@@ -2682,17 +2769,7 @@ def voice_call():
             if sf_path:
                 try:
                     with chess.engine.SimpleEngine.popen_uci(sf_path) as engine:
-                        engine_elo = max(1320, min(3190, game.bot_elo or 1500))
-                        try:
-                            engine.configure({"UCI_LimitStrength": True})
-                        except Exception as e:
-                            print(f"⚠️ Stockfish limit strength config warning: {e}")
-                        try:
-                            engine.configure({"UCI_Elo": engine_elo})
-                        except Exception as e:
-                            print(f"⚠️ Stockfish Elo config warning: {e}")
-                        play_res = engine.play(board, chess.engine.Limit(time=0.15))
-                        ai_move = play_res.move
+                        ai_move = _thara_move(engine, board, game.bot_elo or 1500)
                         bot_played_san = board.san(ai_move)
                         board.push(ai_move)
                         _save_pgn(game, board)
@@ -2886,7 +2963,9 @@ def _play_move(game, board, move, phone_clean):
     board.push(move)
     _clear_pending(game)
     heard = _heard()
-    if heard and heard.offer and _offer_from_friend(game, phone_clean):
+    if game.source == "voice_bot":
+        game.draw_offered_by = None  # a new position: Thara may think about a draw again
+    elif heard and heard.offer and _offer_from_friend(game, phone_clean):
         game.draw_offered_by = None  # playing on declines the offer, but only one they have heard
 
     if board.is_game_over():
@@ -3152,8 +3231,7 @@ def process_voice_move():
                                         "You resigned. The game is over.", "You resigned.")
 
         if command == "draw":
-            return _end_game_for_caller(game, board, "1/2-1/2", "agreement", phone_clean,
-                                        "Draw agreed. The game is over.", "You agreed a draw.")
+            return _offer_thara_a_draw(game, board, phone_clean)
 
         if command == "takeback":
             plies_to_undo = min(2, len(board.move_stack))
@@ -3161,6 +3239,7 @@ def process_voice_move():
                 board.pop()
             _save_pgn(game, board)
             _clear_pending(game)
+            game.draw_offered_by = None
             db.session.commit()
             return _say_and_continue("Move taken back.")
 

@@ -174,7 +174,7 @@ def test_a_finished_game_cannot_be_finished_again(start, game, ratings):
     gid = start("e4 e5")
     board = chess.Board()
     assert "+16" in server._finish_game(game(gid), board, "1-0", "resignation", W)
-    assert server._finish_game(game(gid), board, "0-1", "resignation", B) == ""
+    assert server._finish_game(game(gid), board, "0-1", "resignation", B) is None
     assert game(gid).result == "1-0" and ratings() == (1016, 984)
 
 
