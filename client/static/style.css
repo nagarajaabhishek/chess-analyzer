@@ -102,6 +102,8 @@ body {
    UTILITIES
 ═══════════════════════════════════════════════════════ */
 .hidden { display: none !important; }
+/* js/app-mode.js puts .is-app on <html> in the iPhone and Android apps */
+.is-app .web-only, html:not(.is-app) .app-only { display: none !important; }
 .gradient-text {
   background: linear-gradient(135deg, var(--accent), #a78bfa);
   -webkit-background-clip: text;
