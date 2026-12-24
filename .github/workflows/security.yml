@@ -1,0 +1,112 @@
+name: Security
+
+# Secrets block. Audits and CodeQL only report on pull requests: a newly published
+# advisory would otherwise fail changes that have nothing to do with it. The weekly
+# run does fail on high or critical advisories, so the maintainer is told.
+# Why: docs/designs/ci-security.md
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 14 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    name: Secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history, all branches
+          persist-credentials: false
+      # The official action scans only a pull request's own commits, so run the
+      # tool itself. No verification: nothing it finds is sent anywhere.
+      - name: Scan the full history with TruffleHog
+        env:
+          VERSION: 3.101.0
+          SHA256: 6e23e5a51c4be627243c31300c3b00f0aa8582d8de691c6be1d0a0b4e4108b67
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/trufflehog.tar.gz" "https://github.com/trufflesecurity/trufflehog/releases/download/v${VERSION}/trufflehog_${VERSION}_linux_amd64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/trufflehog.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/trufflehog.tar.gz" -C "$RUNNER_TEMP" trufflehog
+          "$RUNNER_TEMP/trufflehog" git "file://$GITHUB_WORKSPACE" --no-verification --no-update --fail --github-actions
+
+  audit:
+    name: Audit (${{ matrix.tool }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tool: npm
+            command: cd client && npm audit --package-lock-only --audit-level=high
+          - tool: pip
+            command: pipx run --python "$(which python)" --spec pip-audit==2.10.1 pip-audit --progress-spinner off -r server/requirements.txt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.tool == 'npm'
+        with:
+          node-version: 24
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: matrix.tool == 'pip'
+        with:
+          python-version: "3.11"
+      - name: Audit
+        env:
+          COMMAND: ${{ matrix.command }}
+          TOOL: ${{ matrix.tool }}
+        run: |
+          status=0
+          bash -c "$COMMAND" > "$RUNNER_TEMP/report.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/report.txt"
+          {
+            echo "### $TOOL audit"
+            echo '```'
+            cat "$RUNNER_TEMP/report.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            echo "::warning title=$TOOL audit::Found vulnerabilities or could not finish. See the job summary."
+            if [ "$GITHUB_EVENT_NAME" = schedule ]; then exit "$status"; fi
+          fi
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write # upload results to the Security tab
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, python, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config: |
+            paths-ignore:
+              - client/static/js/vendor
+              - client/static/js/stockfish.js
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
