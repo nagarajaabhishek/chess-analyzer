@@ -156,11 +156,12 @@ Steps 2 to 4 and the clean-up in step 6 are scripted: see `scripts/split/README.
 
 ## 7. What was tested
 
-Rehearsed with `scripts/split/split.py` in temporary copies on 2026-12-24, from the bottom-menu, Android and combined branches:
+Rehearsed with `scripts/split/split.py` in temporary copies on 2026-12-24, from the bottom-menu and Android branches, then from the finished `claude/combined` (`3a3d809`):
 
 | Test | Result |
 | --- | --- |
 | Both apps built from the new repositories and from the source commit | IDs, versions, packages, project files and bundled web files match |
+| New builds installed over the old ones | Both apps open and keep the saved game (iPhone 17e simulator, Android emulator). The iPhone link `chessnow://games` and Android's Back button work |
 | Copying each app's history | Worked |
 | Source archive for a release | Built, with the website and Stockfish source |
 | Website clean-up patch | Applies; web tests pass |
@@ -168,7 +169,7 @@ Rehearsed with `scripts/split/split.py` in temporary copies on 2026-12-24, from 
 
 Not tested:
 
-- the built apps were not opened
+- the full hand check in section 5, and real phones
 - signed builds
 - server tests on the merged copy
 - the checks, releases and Dependabot settings on GitHub itself
