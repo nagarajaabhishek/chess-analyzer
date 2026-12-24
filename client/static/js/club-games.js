@@ -28,6 +28,7 @@ window.ClubGames = (() => {
       } else {
         localStorage.setItem(WEB_PREFIX + id, text);
       }
+      window.Widgets?.gameSaved(id, text);
     },
     async read(id) {
       if (files()) return (await files().readFile({ ...fileOptions(id), encoding: "utf8" })).data;
@@ -36,6 +37,7 @@ window.ClubGames = (() => {
     async remove(id) {
       if (files()) await files().deleteFile(fileOptions(id));
       else localStorage.removeItem(WEB_PREFIX + id);
+      window.Widgets?.gameRemoved(id);
     },
     async ids() {
       if (!files()) {
@@ -98,7 +100,7 @@ window.ClubGames = (() => {
     const body = String(text || "").replace(/^\s*\[(\w+)\s+"(.*)"\]\s*$/gm, (_, k, v) => { tags[k] = v; return ""; }).trim();
     const known = v => (v && !/^\?/.test(v) ? v : "");
     const chess = new Chess();
-    const hasMoves = /\d+\./.test(body);
+    const hasMoves = /\d+\.|^[a-hKQRBNO]/.test(body); // some pasted games have no move numbers
     const damaged = !text || (check && hasMoves && !chess.load_pgn(body));
     const sans = check ? chess.history() : readSans(body);
     const extra = { ...tags };
@@ -158,9 +160,13 @@ window.ClubGames = (() => {
         onProgress?.(i, parts.length);
         await new Promise(r => setTimeout(r)); // let the screen update
       }
-      const g = fromPgn(`${stamp}-${i}`, parts[i]);
+      const pgn = normalizePgn(parts[i]);
+      const g = fromPgn(`${stamp}-${i}`, pgn);
       // Games from a set-up position can't be replayed from move one
       if (g.damaged || !g.sans.length || g.extra.FEN) { out.unreadable++; continue; }
+      const end = new Chess();
+      g.sans.forEach(san => end.move(san));
+      g.result = pgnResult(g.result, pgn, end);
       const key = sameGame(g);
       if (known.has(key)) { out.duplicates++; out.ids.push(known.get(key)); continue; }
       g.analysis = analysis;
@@ -313,7 +319,7 @@ window.ClubGames = (() => {
     board.position(chess.fen(), false);
     markSquares();
     $("rec-title").textContent = `${game.white} vs ${game.black}`;
-    $("rec-sub").textContent = [game.event, game.date, game.description].filter(Boolean).join(" · ");
+    $("rec-sub").textContent = [game.event, shownDate(game.date), game.description].filter(Boolean).join(" · ");
     $("rec-status").textContent = statusText();
     $("rec-result").value = game.result;
     $("rec-analysis").checked = game.analysis;
@@ -510,14 +516,23 @@ window.ClubGames = (() => {
     }
   }
 
+  /** Phones: "Dec 24", with the year when it isn't this one. Larger screens keep yyyy-mm-dd. */
+  function shownDate(date) {
+    const [year, month, day] = (date || "").split("-").map(Number);
+    if (window.innerWidth > 900 || !year || !month || !day) return date;
+    return new Date(year, month - 1, day).toLocaleDateString("en-US", {
+      month: "short", day: "numeric", year: year === new Date().getFullYear() ? undefined : "numeric",
+    });
+  }
+
   function renderList() {
     const query = $("my-games-search").value.trim().toLowerCase();
-    const shown = list.filter(g => `${g.white} ${g.black} ${g.event} ${g.date} ${g.description}`.toLowerCase().includes(query));
+    const shown = list.filter(g => `${g.white} ${g.black} ${g.event} ${g.date} ${shownDate(g.date)} ${g.description}`.toLowerCase().includes(query));
     $("my-games-export").disabled = !list.some(g => !g.damaged);
     $("my-games-list").innerHTML = shown.map(g => {
       const moves = Math.ceil(g.sans.length / 2);
       const info = g.damaged ? "This file can't be read" : [
-        g.date, g.result === "*" ? "Unfinished" : g.result,
+        shownDate(g.date), g.result === "*" ? "Unfinished" : g.result,
         `${moves} ${moves === 1 ? "move" : "moves"}`, g.event,
       ].filter(Boolean).join(" · ");
       const id = escapeHtml(g.id);
@@ -527,9 +542,14 @@ window.ClubGames = (() => {
           <strong>${names}</strong><span>${escapeHtml(info)}</span>
           ${g.description ? `<span>${escapeHtml(g.description)}</span>` : ""}
         </button>
-        <button type="button" class="btn-ghost btn-small" data-delete="${id}" aria-label="Delete ${names}">Delete</button>
+        <button type="button" class="btn-ghost btn-small" data-delete="${id}" aria-label="Delete ${names}"><span>Delete</span>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></button>
       </div>`;
-    }).join("") || `<p class="rec-empty">${list.length ? "No games match your search." : "No saved games yet."}</p>`;
+    }).join("") || `<p class="rec-empty">${list.length ? "No games match your search." : "No saved games yet."}</p>${list.length ? "" : `
+      <div class="my-games-empty">
+        <p>Write down a game as you play it, or import one you already have.</p>
+        <button type="button" class="btn btn-primary" data-start>Record a game</button>
+      </div>`}`;
   }
 
   async function remove(id) {
@@ -551,6 +571,7 @@ window.ClubGames = (() => {
       state.currentGame = state.result = null;
       sessionStorage.removeItem(ACTIVE_REVIEW_KEY);
     }
+    if (state.interruptedGame?.club_id === id) state.interruptedGame = null;
     if (localStorage.getItem(OPEN_KEY) === id) localStorage.removeItem(OPEN_KEY);
     if (game?.id === id) game = null;
     list = list.filter(x => x.id !== id);
@@ -617,11 +638,15 @@ window.ClubGames = (() => {
     $("my-games-search").addEventListener("input", renderList);
     $("my-games-export").addEventListener("click", () => sharePgnFile(
       list.filter(g => !g.damaged).map(g => toPgn(g)).join("\n"), `ChessNow-games-${today()}.pgn`
-    ));
+    ).catch(err => {
+      console.error("Exporting the games failed", err);
+      window.alert("The games couldn't be exported.");
+    }));
     $("my-games-list").addEventListener("click", e => {
       const btn = e.target.closest("button");
       if (btn?.dataset.open) open(btn.dataset.open);
       else if (btn?.dataset.delete) remove(btn.dataset.delete);
+      else if (btn && "start" in btn.dataset) newGame();
     });
 
     $("rec-form").addEventListener("submit", e => { e.preventDefault(); submitForm(); });
@@ -660,5 +685,5 @@ window.ClubGames = (() => {
 
   const count = async () => (await store.ids()).length;
 
-  return { init, count, showRecord, showList, turnAnalysisOff, importPgn, importAndReview, saveReviewed, toPgn, fromPgn };
+  return { init, store, open, newGame, count, showRecord, showList, turnAnalysisOff, importPgn, importAndReview, saveReviewed, toPgn, fromPgn };
 })();
