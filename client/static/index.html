@@ -365,6 +365,7 @@
     <h1 class="mobile-home-brand">
       <span class="logo-icon" aria-hidden="true">♟︎</span>
       <span class="logo-text">ChessNow</span>
+      <a href="#analysis" id="home-player" class="home-player hidden" title="Change the Chess.com player"></a>
     </h1>
 
     <button type="button" id="btn-continue-review" class="home-continue hidden">
@@ -379,18 +380,16 @@
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
     </button>
 
-    <div class="home-tiles">
-      <button type="button" id="btn-home-record" class="home-tile home-tile--main">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4"/></svg>
-        <strong>Record a game</strong>
-        <span>Analysis stays off</span>
-      </button>
-      <a href="#my-games" class="home-tile">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h6l2 2h8v11H4z"/></svg>
-        <strong>My games</strong>
-        <span id="home-games-count">Saved on this device</span>
-      </a>
+    <div class="home-section hidden" id="home-ratings">
+      <h2>Ratings</h2>
+      <div class="home-strip" data-items></div>
     </div>
+    <div class="home-section hidden" id="home-history">
+      <h2>Game history <button type="button" id="home-all-games">View all</button></h2>
+      <div data-items></div>
+    </div>
+    <p id="home-note" class="club-note hidden" role="status"></p>
+    <button type="button" id="home-retry" class="btn-ghost btn-small hidden">Try again</button>
   </section>
 
   <!-- LANDING PAGE (tablet and desktop). style.css hides these sections on phones by class name:
@@ -592,6 +591,7 @@
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
     </a>
   </section>
+  <div class="home-main-action"><button type="button" id="btn-home-record">Record a game</button></div>
 
   <!-- FOOTER -->
   <footer class="footer" role="contentinfo">
@@ -1278,5 +1278,6 @@
 <script src="/js/club-games.js"></script>
 <script src="/app.js"></script>
 <script src="/js/widgets.js"></script>
+<script src="/js/home.js"></script>
 </body>
 </html>

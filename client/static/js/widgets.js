@@ -188,12 +188,6 @@ window.Widgets = (() => {
     el.textContent = text;
   }
 
-  /** The depth this game was already reviewed at, preferring the chosen one. */
-  function reviewedMode(url) {
-    return [state.analysisMode, "normal", "deep", "quick"].find(mode =>
-      localStorage.getItem(`${ReviewMath.REVIEW_CACHE_PREFIX}${url}_${mode}`));
-  }
-
   /** Newest finished Chess.com game: its saved review, or a new one. */
   async function openLatest(tap) {
     goHandled("analysis");

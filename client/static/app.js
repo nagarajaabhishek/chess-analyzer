@@ -164,6 +164,12 @@ function readLastReview() {
   }
 }
 
+/** The depth this game was already reviewed at, preferring the chosen one. */
+function reviewedMode(url) {
+  return [state.analysisMode, "normal", "deep", "quick"].find(mode =>
+    localStorage.getItem(`${ReviewMath.REVIEW_CACHE_PREFIX}${url}_${mode}`));
+}
+
 /** Small static board for a FEN, as HTML squares. */
 function miniBoardHtml(fen, fromBlack) {
   const squares = fen.split(" ")[0].replace(/\//g, "").replace(/\d/g, n => ".".repeat(n)).split("");
@@ -172,12 +178,9 @@ function miniBoardHtml(fen, fromBlack) {
     : `<i style="background-image:url(/pieces/${p === p.toUpperCase() ? "w" : "b"}${p.toUpperCase()}.svg)"></i>`).join("");
 }
 
-/** Mobile home: the most recent review (if any) and the number of saved games. */
+/** Mobile home: the most recent review, if any. js/home.js fills the rest. */
 function renderMobileHome() {
-  ClubGames.count().then(n => {
-    $("home-games-count").textContent = n ? `${n} saved` : "None saved yet";
-  }).catch(() => {}); // My games itself reports storage problems
-
+  window.HomePage?.show();
   const last = readLastReview();
   $("btn-continue-review")?.classList.toggle("hidden", !last);
   if (!last) return;
