@@ -33,6 +33,8 @@ _FILLER = {"move", "play", "my", "the", "a", "to", "on", "at", "with", "please",
 _NEGATIVE = {"no", "nope", "not", "don't", "dont", "never", "didn't", "cancel", "wrong"}
 
 _CASTLE = {"castle", "castles", "castling"}
+_ACCEPT_DRAW = {"accept", "i accept", "accept draw", "accept the draw", "i accept the draw",
+                "accept the offer", "i accept the offer"}
 _COMMANDS = {
     "resign": {"resign", "i resign", "i want to resign", "resign the game"},
     "draw": {"draw", "offer a draw", "i offer a draw", "accept the draw", "i accept the draw"},
@@ -261,8 +263,8 @@ def interpret(text, board):
 
 def command(text):
     """(name, certain): certain only when the sentence is nothing but the command."""
-    words = [w for w in _words(text) if w not in ("please", "uh", "um")]
-    sentence = " ".join(words)
+    sentence = _phrase(text)
+    words = sentence.split()
     for name, phrases in _COMMANDS.items():
         if sentence in phrases:
             return name, True
@@ -273,6 +275,24 @@ def command(text):
     if {"takeback", "undo"} & set(words) or re.search(r"\btake (\w+ ){0,2}back\b", sentence):
         return "takeback", False
     return None, False
+
+
+def _phrase(text):
+    return " ".join(w for w in _words(text) if w not in ("please", "uh", "um"))
+
+
+def draw_answer(text):
+    """"accept", "decline", "yes" (too vague to end a game), or None."""
+    phrase = _phrase(text)
+    if phrase in _ACCEPT_DRAW:
+        return "accept"
+    if "decline" in phrase.split() or phrase == "no draw":
+        return "decline"
+    return {True: "yes", False: "decline", None: None}[None if "draw" in phrase.split() else yes_no(text)]
+
+
+def is_cancel(text):
+    return _phrase(text) in {"cancel", "cancel the challenge", "cancel challenge", "cancel the game"}
 
 
 def yes_no(text, extra_yes=()):

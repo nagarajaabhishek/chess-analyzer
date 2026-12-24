@@ -63,27 +63,34 @@ class Phone:
         self.number = number
         self.sid = "CA" + uuid.uuid4().hex
         self.action = "/api/voice/process_move"
+        self.after_silence = []
         self.hung_up = False
 
     def _request(self, url, **fields):
+        response = self.client.post(url, data={"From": self.number, "CallSid": self.sid, **fields})
+        assert response.status_code == 200, response.data
+        return self._follow(list(ET.fromstring(response.data)))
+
+    def _follow(self, verbs):
+        """Work through TwiML until the call waits for input or ends."""
         heard = []
         for _ in range(8):
-            response = self.client.post(url, data={"From": self.number, "CallSid": self.sid, **fields})
-            assert response.status_code == 200, response.data
-            fields, url = {}, None
-            for verb in ET.fromstring(response.data):
+            for i, verb in enumerate(verbs):
                 if verb.tag == "Say":
                     heard.append(verb.text.strip())
                 elif verb.tag == "Gather":
                     self.action = verb.get("action")
+                    self.after_silence = verbs[i + 1:]
                     return " ".join(heard)
                 elif verb.tag == "Hangup":
                     self.hung_up = True
                     return " ".join(heard)
                 elif verb.tag == "Redirect":
-                    url = verb.text
+                    response = self.client.post(verb.text, data={"From": self.number, "CallSid": self.sid})
+                    assert response.status_code == 200, response.data
+                    verbs = list(ET.fromstring(response.data))
                     break
-            if url is None:
+            else:
                 return " ".join(heard)
         raise AssertionError("TwiML redirect loop: " + " | ".join(heard))
 
@@ -95,6 +102,10 @@ class Phone:
 
     def press(self, key):
         return self._request(self.action, Digits=key)
+
+    def stay_silent(self, times=1):
+        """Let <Gather> time out this many times; returns everything heard."""
+        return " ".join(filter(None, (self._follow(self.after_silence) for _ in range(times) if not self.hung_up)))
 
 
 @pytest.fixture(autouse=True)

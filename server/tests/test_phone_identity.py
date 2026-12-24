@@ -26,7 +26,7 @@ def test_challenge_reaches_the_friends_phone(client, phone, sign_in, typed):
     who, headers = sign_in("15550001111")
     reply = client.post("/api/voice/challenge", json={"phone": who, "opponent_phone": typed}, headers=headers)
     assert reply.status_code == 200
-    assert "Waiting for your opponent to move" in phone(FRIEND).call()
+    assert "Player 1111 challenged you" in phone(FRIEND).call()
 
 
 def test_cannot_challenge_yourself_by_respelling(client, sign_in):

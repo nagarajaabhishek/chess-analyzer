@@ -48,7 +48,7 @@ def test_play_again_and_goodbye(phone, seed):
 def test_pvp_turns_alternate(phone, seed, played):
     gid = seed(number=CALLER, opponent=FRIEND)
     white, black = phone(CALLER), phone(FRIEND)
-    assert "Waiting for your opponent" in black.call()
+    assert "Waiting for Player 1111 to move" in black.call()
     white.say("e4")
     black.call()
     black.say("e5")

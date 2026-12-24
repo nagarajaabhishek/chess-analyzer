@@ -99,7 +99,7 @@ def test_friend_never_hears_or_answers_your_question(phone, seed, played):
     gid = seed("e4 e5", number=CALLER, opponent=FRIEND)
     white, black = phone(CALLER), phone(FRIEND)
     white.say("maybe knight to f3")
-    assert "Waiting for your opponent" in black.call()
+    assert "Waiting for Player 1111" in black.call()
     assert "I heard Knight f 3" in white.call()
     white.say("yes")
     assert played(gid)[2] == "g1f3"
