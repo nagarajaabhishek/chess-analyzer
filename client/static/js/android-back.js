@@ -12,6 +12,8 @@ window.handleAndroidBack = () => {
   // Open sheets first
   if (visible("promotion-picker")) { closePromotionPicker(null); return true; }
   if (visible("share-sheet")) { $("share-close").click(); return true; }
+  if (visible("import-sheet")) { $("import-close").click(); return true; }
+  if (visible("feedback-sheet")) { $("feedback-close").click(); return true; }
   if (visible("auth-overlay")) { $("btn-cancel-auth").click(); return true; }
   if (document.body.classList.contains("nav-drawer-open")) { closeNavDrawer(); return true; }
 
