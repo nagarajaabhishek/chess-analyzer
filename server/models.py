@@ -52,6 +52,19 @@ class EventLog(db.Model):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
+class Feedback(db.Model):
+    """A message from the feedback form. Kept so nothing is lost if emailing it fails."""
+    __tablename__ = "feedback"
+    id = db.Column(db.String(36), primary_key=True)
+    message = db.Column(db.Text, nullable=False)
+    reply_email = db.Column(db.String(200), nullable=True)
+    platform = db.Column(db.String(20), nullable=True)
+    emailed = db.Column(db.Boolean, default=False, index=True)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), index=True)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
 class Game(db.Model):
     __tablename__ = "games"
     id = db.Column(db.String(36), primary_key=True)
