@@ -18,7 +18,6 @@ const state = {
   chess:       null,    // chess.js instance for move validation
   flipped:     false,
   chart:       null,
-  pollTimer:   null,
   liveEvalAbortController: null,
   liveEvalLines: [],
   // Variation navigation
@@ -34,6 +33,7 @@ let useLocalWasm = true;   // Analyzer-first: always prefer in-browser Stockfish
 let hasBackend = false;
 let analysisAbort = { cancelled: false };
 let analysisInProgress = false; // true while a full-game review owns the Stockfish worker
+let analysisRun = Promise.resolve(); // settles when the latest full-game review stops
 // Engine state is declared up here (not beside the functions that use it) because
 // restoring a review after a page refresh runs live eval during the initial
 // routing call, before declarations further down this file have been initialised.
@@ -326,6 +326,7 @@ function initNavDrawer() {
 }
 
 // Function to load dynamic content without page reloads
+let contentRequest = 0;
 async function loadDynamicContent(path) {
   const titleMap = {
     "/faq": "Frequently Asked Questions",
@@ -352,13 +353,15 @@ async function loadDynamicContent(path) {
   contentTitle.textContent = title;
   contentBody.innerHTML = `<div style="text-align: center; padding: 40px; color: var(--text-2); font-family: var(--font-sans);">Loading content...</div>`;
   showView("view-content");
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  window.scrollTo(0, 0);
+  const request = ++contentRequest; // a slower, older page must not replace this one
 
   try {
     const response = await fetch("/" + filename);
     if (!response.ok) throw new Error("Failed to load page");
     const htmlText = await response.text();
-    
+    if (request !== contentRequest) return;
+
     // Parse HTML and extract content inside <main>
     const parser = new DOMParser();
     const doc = parser.parseFromString(htmlText, "text/html");
@@ -388,17 +391,37 @@ async function loadDynamicContent(path) {
       contentBody.innerHTML = `<div style="color: var(--inaccuracy); padding: 20px;">Could not locate main content block.</div>`;
     }
   } catch (error) {
+    if (request !== contentRequest) return;
     console.error("Error loading dynamic content:", error);
     contentBody.innerHTML = `<div style="color: var(--blunder); padding: 20px;">Error loading content. Please check your connection and try again.</div>`;
   }
 }
 
+/** Open a route by its hash name, also when the address already shows it. */
+function goToRoute(name) {
+  if (window.location.hash === `#${name}`) handleHashRouting();
+  else window.location.hash = name;
+}
+
+/** Swap a route that can't be shown for another one. Replacing (not adding) the
+    history entry keeps Back from landing on the dead route and bouncing forward. */
+function redirectRoute(name) {
+  history.replaceState(null, "", `#${name}`);
+  handleHashRouting();
+}
+
 // Global hash routing controller
+let firstRoute = true;
 function handleHashRouting() {
   const hash = window.location.hash;
+  const pageJustOpened = firstRoute;
+  firstRoute = false;
   // Leaving the review while Stockfish is still running: stop it so it can't
   // finish later and pop review chrome over whatever view the user moved to.
-  if (hash !== "#review" && analysisInProgress) cancelRunningAnalysis();
+  if (hash !== "#review" && analysisInProgress && !analysisAbort.cancelled) {
+    analysisAbort.leftPage = true;
+    cancelRunningAnalysis();
+  }
   const hashRoutes = {
     "#faq": "/faq",
     "#accessibility": "/accessibility",
@@ -418,51 +441,50 @@ function handleHashRouting() {
       hash === "#games" ||
       hash === "#review"
     );
-    link.classList.toggle(
-      "active-link",
-      analyzeActive ||
+    const active = analyzeActive ||
       href === hash ||
       (href === "#my-games" && hash === "#record") ||
-      (hash === "" && href === "#home") ||
-      (hash === "#home" && href === "#home")
-    );
+      (href === "#home" && (hash === "" || (hash.startsWith("#section-") && hash !== "#section-analysis")));
+    link.classList.toggle("active-link", active);
+    if (active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
   });
 
+  // Scrolling is instant here: a smooth scroll down the long home page takes over a
+  // second, stops when interrupted, and made Analyze look as if nothing had happened.
   if (hashRoutes[hash]) {
     loadDynamicContent(hashRoutes[hash]);
   } else if (hash === "#about") {
     showView("view-about");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo(0, 0);
   } else if (hash === "#my-games") {
     ClubGames.showList();
   } else if (hash === "#record") {
     ClubGames.showRecord();
   } else if (hash === "#play") {
     showView("view-play");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo(0, 0);
+    refreshPlayLobby();
   } else if (hash === "#analysis" || hash === "#section-analysis") {
     // Nav "Analyze" → Local Game Analyzer (username → game list), not the empty board view
     showView("view-home");
-    requestAnimationFrame(() => {
-      const target = $("section-analysis");
-      if (target) {
-        target.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
-      const input = $("username-input");
-      // Phones: focusing would throw the keyboard over the page
-      if (input && window.innerWidth > 900) {
-        setTimeout(() => input.focus({ preventScroll: true }), 350);
-      }
-    });
+    $("section-analysis")?.scrollIntoView();
+    // Phones: focusing would throw the keyboard over the page
+    if (window.innerWidth > 900) $("username-input")?.focus({ preventScroll: true });
   } else if (hash === "#games") {
     if (state.games && state.games.length) {
       showView("view-games");
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      window.scrollTo(0, 0);
     } else {
       // No list in memory (refresh / deep link) → Local Game Analyzer
-      window.location.hash = "analysis";
+      redirectRoute("analysis");
     }
   } else if (hash === "#review") {
+    // Back to a review that was interrupted by leaving it: start it again
+    if (state.interruptedGame) {
+      startAnalysis(state.interruptedGame);
+      return;
+    }
     // Restore from memory, or from sessionStorage after a hard refresh
     if (state.currentGame || state.result || restoreActiveReview()) {
       showView("view-analysis");
@@ -471,14 +493,17 @@ function handleHashRouting() {
       // Instant: a smooth scroll is cut short when the review replaces the loader
       window.scrollTo(0, 0);
       $("view-analysis").scrollTop = 0;
-    } else if (state.games && state.games.length) {
-      window.location.hash = "games";
+    } else if (pageJustOpened && readLastReview()) {
+      continueLastReview(); // new tab or reopened browser: the last review is still saved
     } else {
-      window.location.hash = "analysis";
+      redirectRoute(state.games?.length ? "games" : "analysis");
     }
-  } else if (hash === "#home" || !hash) {
+  } else {
+    // Home, a section of it (#section-…), or an address that doesn't exist
     showView("view-home");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    const section = hash.startsWith("#section-") && document.getElementById(hash.slice(1));
+    if (section) section.scrollIntoView();
+    else window.scrollTo(0, 0);
   }
 }
 
@@ -502,6 +527,7 @@ async function customFetch(url) {
       });
       return {
         ok: response.status >= 200 && response.status < 300,
+        status: response.status,
         json: async () => response.data,
         text: async () => typeof response.data === 'string' ? response.data : JSON.stringify(response.data)
       };
@@ -509,7 +535,43 @@ async function customFetch(url) {
       console.error("CapacitorHttp native fetch failed, falling back to standard fetch", e);
     }
   }
-  return fetch(url);
+  return fetchWithTimeout(url);
+}
+
+/** fetch() that gives up on a server that accepts the connection but never answers. */
+async function fetchWithTimeout(url, options = {}, ms = 15000) {
+  const controller = new AbortController();
+  let timer = setTimeout(() => controller.abort(), ms);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    // The body can stall too, but a month of games is large: give it longer
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), ms * 4);
+    const body = await res.text();
+    return { ok: res.ok, status: res.status, text: async () => body, json: async () => JSON.parse(body) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Call our own server; every failure is an Error whose message can be shown as it is. */
+async function serverJson(url, options, fallback = "Something went wrong. Please try again.") {
+  let res, data;
+  try {
+    res = await fetchWithTimeout(url, options);
+    data = await res.json();
+  } catch (_) {
+    throw new Error("The ChessNow server isn't answering. Please try again later.");
+  }
+  if (res.status === 401) {
+    // Sign-ins expire; forget the old one so the next step asks for the phone number again
+    localStorage.removeItem("userPhone");
+    localStorage.removeItem("sessionToken");
+    $("play-profile-tag")?.classList.add("hidden");
+    throw new Error("Your sign-in has expired. Please sign in again.");
+  }
+  if (!res.ok || data.error) throw new Error(data.error || fallback);
+  return data;
 }
 
 // ══════════════════════════════════════════════════════
@@ -522,7 +584,7 @@ async function checkStockfish() {
   // Analyzer always uses WASM so web / iOS / Flask-dev all share one review path.
   useLocalWasm = true;
   try {
-    const res = await fetch("/api/check");
+    const res = await fetchWithTimeout("/api/check");
     hasBackend = res.ok;
   } catch (_) {
     hasBackend = false;
@@ -567,8 +629,14 @@ async function loadGames(opts = {}) {
     showHomeError("Enter a Chess.com username to load games.");
     return;
   }
-
+  if (!/^[\w-]+$/.test(username)) {
+    showHomeError("Chess.com usernames only have letters, numbers, hyphens and underscores.");
+    return;
+  }
   const btn = $("load-btn");
+  if (btn?.disabled) return; // already loading (Enter pressed twice)
+  const startedOn = window.location.hash;
+
   const refreshBtn = $("btn-refresh-games");
 
   showHomeError("");
@@ -603,16 +671,13 @@ async function loadGames(opts = {}) {
       }
     } catch (_) {}
 
-    // Push #games so browser Back from a review can return here
-    if (window.location.hash !== "#games") {
-      window.location.hash = "games";
-    }
-
     $("header-username").textContent = `♟ ${username}`;
     $("header-username").classList.remove("hidden");
 
     renderGames(gamesList, username);
-    showView("view-games");
+    // Push #games so browser Back from a review can return here, unless the
+    // visitor opened another page while the games were loading
+    if (window.location.hash === startedOn) goToRoute("games");
   } catch (err) {
     if (fromRefresh && state.games?.length) {
       // Keep the existing list visible; surface a soft error on the games subline.
@@ -925,7 +990,11 @@ async function startAnalysis(game, opts = {}) {
   state.currentVariationPath = [];
   state.currentGame = game;
   persistActiveReview();
-  analysisAbort = { cancelled: false };
+  analysisAbort.cancelled = true; // a review still running for another game stops here
+  analysisInProgress = false;
+  analysisAbort = { cancelled: false, leftPage: false };
+  const abort = analysisAbort;
+  state.interruptedGame = null;
   state.fromCache = false;
   state.forceReanalyze = !!opts.forceReanalyze;
 
@@ -964,13 +1033,20 @@ async function startAnalysis(game, opts = {}) {
   try {
     await runLocalWasmAnalysis(game);
   } catch (err) {
+    if (abort !== analysisAbort) return; // another game has been opened since
     destroyLoadingBoard();
-    if (analysisAbort.cancelled || err?.message === "cancelled") {
+    if (abort.cancelled || err?.message === "cancelled") {
+      // There is nothing to show on #review any more: Back restarts a review the user
+      // walked away from, and a review they cancelled is gone.
+      if (abort.leftPage) state.interruptedGame = game;
+      state.currentGame = null;
+      sessionStorage.removeItem(ACTIVE_REVIEW_KEY);
       // Only steer back to the list if the user is still on the review route —
       // if they already navigated elsewhere, leave them where they went.
       if (window.location.hash === "#review") {
+        if (abort.leftPage) return void startAnalysis(game); // left and already came back
         if (game.club_id) return void ClubGames.turnAnalysisOff(game.club_id);
-        window.location.hash = state.games?.length ? "games" : "analysis";
+        redirectRoute(state.games?.length ? "games" : "analysis");
       }
       return;
     }
@@ -1043,36 +1119,9 @@ function showAnalysisFatalError(message) {
 function cancelRunningAnalysis() {
   analysisAbort.cancelled = true;
   try {
-    // Best-effort stop if a shared worker is mid-search
-    if (window.__sfSharedWorker) window.__sfSharedWorker.postMessage("stop");
+    // Best-effort stop if the shared worker is mid-search
+    sharedSfWorker?.postMessage("stop");
   } catch (_) {}
-}
-
-function pollAnalysis(taskId) {
-  if (state.pollTimer) clearInterval(state.pollTimer);
-
-  state.pollTimer = setInterval(async () => {
-    try {
-      const res = await fetch(`/api/status/${taskId}`);
-      const data = await res.json();
-
-      // Update progress bar
-      const pct = data.progress || 0;
-      $("progress-bar").style.width = `${pct}%`;
-      $("loading-progress").textContent =
-        data.total ? `${Math.round(data.total * pct / 100)} / ${data.total} moves` : "Analysing…";
-
-      if (data.status === "done") {
-        clearInterval(state.pollTimer);
-        renderAnalysis(data.result);
-      } else if (data.status === "error") {
-        clearInterval(state.pollTimer);
-        alert("Analysis error: " + data.error);
-      }
-    } catch (err) {
-      clearInterval(state.pollTimer);
-    }
-  }, 800);
 }
 
 // ══════════════════════════════════════════════════════
@@ -1111,7 +1160,10 @@ function renderAnalysis(result) {
   calculateMoveDurations(result.moves, g.time_control);
 
   // Fetch player country flags
-  if (!state.playerFlags || state.playerFlags.whiteName !== result.white_player || state.playerFlags.blackName !== result.black_player) {
+  if (!/^https:\/\/(www\.)?chess\.com\//.test(g.url || "")) {
+    // A PGN's names aren't Chess.com usernames: a lookup would show a stranger's flag
+    state.playerFlags = null;
+  } else if (!state.playerFlags || state.playerFlags.whiteName !== result.white_player || state.playerFlags.blackName !== result.black_player) {
     state.playerFlags = { white: "", black: "", whiteName: result.white_player, blackName: result.black_player };
     fetchPlayerFlags(result.white_player, result.black_player);
   }
@@ -1141,7 +1193,7 @@ function renderAnalysis(result) {
 
   // Populate mobile game review metadata
   if ($("mob-info-opening")) $("mob-info-opening").textContent = result.opening || g.opening || "Unknown Opening";
-  if ($("mob-info-result")) $("mob-info-result").textContent = g.result || "Draw";
+  if ($("mob-info-result")) $("mob-info-result").textContent = !g.result || g.result === "*" ? "Unfinished" : g.result;
   if ($("mob-info-moves")) $("mob-info-moves").textContent = Math.ceil(result.moves.length / 2);
 
   // ── Board ─────────────────────────────────────────────
@@ -1350,6 +1402,9 @@ function resizeAnalysisBoard() {
       }
     }
   }
+
+  // Phones and desktop have their own chart canvas: redraw after crossing over
+  if (state.chart && state.result && state.chart.canvas?.id !== winChartId()) renderChart(state.result.moves);
 
   sizeMobileMoves();
   refreshBoardMarks();
@@ -3308,15 +3363,15 @@ document.addEventListener("touchstart", e => {
 
 // ── Win probability chart ──────────────────────────────
 
+const winChartId = () => window.innerWidth <= 900 ? "mob-win-chart" : "win-chart";
+
 function renderChart(moves) {
   if (state.chart) state.chart.destroy();
 
   const labels = moves.map((m, i) => i + 1);
   const data   = moves.map(m => m.win_prob);
 
-  const isMobile = window.innerWidth <= 900;
-  const canvasId = isMobile ? "mob-win-chart" : "win-chart";
-  const canvas = document.getElementById(canvasId);
+  const canvas = document.getElementById(winChartId());
   if (!canvas) return;
   const ctx = canvas.getContext("2d");
 
@@ -3430,7 +3485,12 @@ function renderChart(moves) {
 // ══════════════════════════════════════════════════════
 
 document.addEventListener("keydown", e => {
-  if (!state.result) return;
+  if (!state.result || $("view-analysis").classList.contains("hidden")) return;
+  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
+  // Leave the keys to text fields, open sheets and browser shortcuts (Alt+← is Back)
+  if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.("input:not([type=checkbox]), textarea, select")) return;
+  if (document.querySelector(".sheet-backdrop:not(.hidden), .voice-call-overlay:not(.hidden)")) return;
+  e.preventDefault(); // otherwise the page scrolls as well
   const total = getActiveMoves().length;
   if (e.key === "ArrowLeft"  || e.key === "ArrowDown")  stepBackOneMove();
   if (e.key === "ArrowRight" || e.key === "ArrowUp")    stepForwardOneMove();
@@ -3485,9 +3545,27 @@ document.addEventListener("keydown", e => {
 $("load-btn").addEventListener("click", () => loadGames());
 $("username-input").addEventListener("keydown", e => { if (e.key === "Enter") loadGames(); });
 $("btn-refresh-games")?.addEventListener("click", () => loadGames({ refresh: true }));
-$("logo-btn").addEventListener("click", () => {
-  showView("view-home");
-  $("header-username").classList.add("hidden");
+$("logo-btn").addEventListener("click", () => goToRoute("home"));
+$("logo-btn").addEventListener("keydown", e => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  e.preventDefault();
+  goToRoute("home");
+});
+// A link to the page already in the address bar fires no hashchange, so clicking
+// Analyze again after scrolling away did nothing. #record stays out: running it
+// again would clear a half-filled form.
+document.addEventListener("click", e => {
+  const href = e.target.closest?.("a[href^='#']")?.getAttribute("href");
+  if (href === "#main-content") {
+    // Skip link: move focus, but keep the current page's address
+    e.preventDefault();
+    const main = $("main-content");
+    main.tabIndex = -1;
+    main.focus();
+  } else if (href && href === window.location.hash && href !== "#record") {
+    e.preventDefault();
+    handleHashRouting();
+  }
 });
 
 // Games
@@ -3622,7 +3700,7 @@ function formatPhoneNumber(phoneNumberString) {
 
 async function loadConfig() {
   try {
-    const res = await fetch("/api/config");
+    const res = await fetchWithTimeout("/api/config");
     if (res.ok) {
       const data = await res.json();
       if (data.phone_number) {
@@ -3646,7 +3724,7 @@ async function loadPublicStats() {
   const el = $("public-stats");
   if (!el) return;
   try {
-    const res = await fetch("/api/stats/public");
+    const res = await fetchWithTimeout("/api/stats/public");
     if (!res.ok) return;
     const s = await res.json();
     if (s.voice_games_total > 0) {
@@ -3659,13 +3737,12 @@ async function loadPublicStats() {
 
 async function loadLiveGames() {
   const container = $("live-games-container");
-  if (!container) return;
+  if (!container || loadLiveGames.busy) return; // a slow server must not collect a queue of polls
+  loadLiveGames.busy = true;
   loadPublicStats();
 
   try {
-    const res = await fetch("/api/games/live");
-    if (!res.ok) throw new Error("Failed to fetch live games");
-    const data = await res.json();
+    const data = await serverJson("/api/games/live");
     const games = data.games || [];
     
     if (games.length === 0) {
@@ -3707,6 +3784,8 @@ async function loadLiveGames() {
         <p style="color: var(--blunder);">⚠️ Error loading live games. Please try again later.</p>
       </div>
     `;
+  } finally {
+    loadLiveGames.busy = false;
   }
 }
 
@@ -3796,51 +3875,6 @@ function initLandingPageListeners() {
   }
 
   // Footer Navigation & About back button
-  const homeLink = $("footer-link-home");
-  if (homeLink) {
-    homeLink.addEventListener("click", (e) => {
-      e.preventDefault();
-      showView("view-home");
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    });
-  }
-
-  const howLink = $("footer-link-how");
-  if (howLink) {
-    howLink.addEventListener("click", (e) => {
-      const target = $("section-how-it-works");
-      if (target) {
-        e.preventDefault();
-        showView("view-home");
-        target.scrollIntoView({ behavior: "smooth" });
-      }
-    });
-  }
-
-  const liveLink = $("footer-link-live");
-  if (liveLink) {
-    liveLink.addEventListener("click", (e) => {
-      const target = $("section-live-games");
-      if (target) {
-        e.preventDefault();
-        showView("view-home");
-        target.scrollIntoView({ behavior: "smooth" });
-      }
-    });
-  }
-
-  const analysisLink = $("footer-link-analysis");
-  if (analysisLink) {
-    analysisLink.addEventListener("click", (e) => {
-      const target = $("section-analysis");
-      if (target) {
-        e.preventDefault();
-        showView("view-home");
-        target.scrollIntoView({ behavior: "smooth" });
-      }
-    });
-  }
-
   const aboutLink = $("footer-link-about");
   if (aboutLink) {
     aboutLink.addEventListener("click", (e) => {
@@ -3887,7 +3921,39 @@ function showPgnError(msg) {
   el.classList.remove("hidden");
 }
 
-function gameFromPgn(pgnText) {
+const isTagLine = line => /^\s*\[\w+\s+"/.test(line);
+
+/** Tidy the PGN styles chess.js rejects, and keep only the first game of a file. */
+function normalizePgn(text) {
+  const tags = [];
+  const body = [];
+  for (const line of String(text).replace(/^\ufeff/, "").split(/\r?\n/)) {
+    if (!isTagLine(line)) body.push(line);
+    else if (body.some(l => l.trim())) break; // tags after moves: the next game starts here
+    else tags.push(line.trim());
+  }
+  const moves = body.join("\n").trim()
+    // Outside {comments}: drop "; comments" and write castling with letters
+    .replace(/\{[^}]*\}|;[^\n]*|\b0-0(-0)?(?![-\d])/g, (m, long) =>
+      m[0] === "{" ? m : m[0] === ";" ? "" : long ? "O-O-O" : "O-O");
+  return tags.length ? `${tags.join("\n")}\n\n${moves}` : moves;
+}
+
+function assertStandardStart(chess) {
+  const { FEN } = chess.header();
+  if (FEN && FEN.split(" ").slice(0, 4).join(" ") !== START_FEN.split(" ").slice(0, 4).join(" ")) {
+    throw new Error("This game starts from a set-up position. ChessNow can only review games from the normal starting position.");
+  }
+}
+
+/** Pasted moves often have no Result tag, only the score at the end or the mate itself. */
+function pgnResult(tag, pgnText, chess) {
+  return [tag, pgnText.match(/(1-0|0-1|1\/2-1\/2)\s*$/)?.[1]].find(r => r && r !== "*") ||
+    (chess.in_checkmate() ? (chess.turn() === "w" ? "0-1" : "1-0") : "*");
+}
+
+function gameFromPgn(source) {
+  const pgnText = normalizePgn(source);
   const chess = new Chess();
   if (!chess.load_pgn(pgnText)) {
     throw new Error("Could not parse that PGN. Check the text and try again.");
@@ -3895,7 +3961,8 @@ function gameFromPgn(pgnText) {
   const headers = chess.header();
   const white = headers.White || "White";
   const black = headers.Black || "Black";
-  const result = headers.Result || "*";
+  assertStandardStart(chess);
+  const result = pgnResult(headers.Result, pgnText, chess);
   let opening = headers.Opening || headers.ECO || "Custom PGN";
   if (headers.ECOUrl) {
     try {
@@ -4058,7 +4125,8 @@ function shareReview() {
   if (!result) return;
   const tags = String(game?.pgn || "").match(/^\s*\[\w+\s+".*"\]\s*$/gm)?.map(t => t.trim()) ||
     [`[White "${result.white_player || "White"}"]`, `[Black "${result.black_player || "Black"}"]`];
-  const outcome = tags.join("\n").match(/\[Result "([^"]+)"\]/)?.[1] || "*";
+  const outcome = tags.join("\n").match(/\[Result "([^"]+)"\]/)?.[1] ||
+    String(game?.pgn || "").match(/(1-0|0-1|1\/2-1\/2)\s*$/)?.[1] || "*";
   const name = `${game?.white || "White"}-vs-${game?.black || "Black"}`.replace(/[^\w-]+/g, "-");
   openShareSheet({
     pgn: `${tags.join("\n")}\n\n${lineToPgn(result.moves, result.root_variations)} ${outcome}\n`,
@@ -4230,7 +4298,8 @@ try {
     $("username-input").value = prefill;
   }
   // Deep-link: /?user=twelfth_doctor#analysis → load that player's games
-  if (queryUser) {
+  // Not on other pages: a refresh would pull the visitor off the review they opened
+  if (queryUser && ["", "#home", "#analysis", "#games"].includes(window.location.hash)) {
     if (!window.location.hash || window.location.hash === "#home") {
       window.location.hash = "analysis";
     }
@@ -4252,23 +4321,21 @@ $("chk-show-arrows") && ($("chk-show-arrows").checked = true);
 window.addEventListener("hashchange", handleHashRouting);
 handleHashRouting();
 
+const openedOn = window.location.hash;
 (async () => {
-  // Load configuration
-  await loadConfig();
+  // Load configuration. Not awaited: a slow server must not hold up the rest.
+  loadConfig();
 
   // Load live games immediately and poll every 10s
   loadLiveGames();
   setInterval(loadLiveGames, 10000);
 
-  // Must resolve before any games/analysis fetch decides backend-vs-WASM, otherwise
-  // useLocalWasm is still its initial `false` and a no-backend deployment (static
-  // hosting, the iOS Capacitor app) always tries the backend path on first load.
-  await checkStockfish();
+  checkStockfish();
 
   // A post-game SMS review link looks like "/?game=<id>" — load that specific game
   // directly instead of the normal username-based homepage flow.
   const sharedGameId = new URLSearchParams(window.location.search).get("game");
-  if (sharedGameId) {
+  if (sharedGameId && ["", "#home"].includes(openedOn)) { // later refreshes keep their page
     loadGameById(sharedGameId);
   }
 })();
@@ -4354,10 +4421,15 @@ async function chessComFetchWithRetry(url, attempts = 3) {
       return res;
     } catch (e) {
       lastErr = e;
+      if (e.name === "AbortError") break; // already waited 15 seconds
       await new Promise(r => setTimeout(r, 300 * Math.pow(2, i)));
     }
   }
-  throw lastErr || new Error("Chess.com request failed");
+  // The browser's own text here is "Failed to fetch" or "The operation was aborted"
+  if (!lastErr || !/rate limited/.test(lastErr.message)) {
+    throw new Error("Couldn't reach Chess.com. Check your internet connection and try again.");
+  }
+  throw new Error("Chess.com is busy right now. Wait a minute and try again.");
 }
 
 function countPgnFullMoves(pgnText) {
@@ -4537,23 +4609,32 @@ async function runLocalWasmAnalysis(game) {
   state.fromCache = false;
   state.forceReanalyze = false;
 
+  const abort = analysisAbort;
   analysisInProgress = true;
+  // One review at a time on the shared engine: let a cancelled one finish first
+  const previousRun = analysisRun;
+  let runDone;
+  analysisRun = new Promise(resolve => { runDone = resolve; });
   try {
-    await runLocalWasmAnalysisUncached(game, cacheKey);
+    await previousRun;
+    await runLocalWasmAnalysisUncached(game, cacheKey, abort);
     if (keepVariations && state.result && previousCached) {
       mergeUserVariations(state.result, previousCached);
       persistReviewCache();
       renderMoveList(state.result.moves);
     }
   } finally {
-    analysisInProgress = false;
+    runDone();
+    if (abort === analysisAbort) analysisInProgress = false;
   }
   // Live eval is skipped while the review owns the worker, so the position the
   // review just opened on has no engine lines yet — fetch them now.
   if (state.result && state.chess) triggerLiveEvaluation(state.chess.fen());
 }
 
-async function runLocalWasmAnalysisUncached(game, cacheKey) {
+async function runLocalWasmAnalysisUncached(game, cacheKey, abort) {
+  const stopIfCancelled = () => { if (abort.cancelled) throw new Error("cancelled"); };
+  stopIfCancelled();
 
   // Parse clock comments from PGN (e.g. [%clk 0:02:59])
   const clkMatches = [];
@@ -4567,6 +4648,7 @@ async function runLocalWasmAnalysisUncached(game, cacheKey) {
   if (!chessInstance.load_pgn(game.pgn)) {
     throw new Error("Failed to parse PGN.");
   }
+  assertStandardStart(chessInstance);
   const moves = chessInstance.history({ verbose: true });
   const totalMoves = moves.length;
   setLoadingProgress(0, totalMoves);
@@ -4590,9 +4672,7 @@ async function runLocalWasmAnalysisUncached(game, cacheKey) {
   let prevCls = null;
 
   for (let i = 0; i < totalMoves; i++) {
-    if (analysisAbort.cancelled) {
-      throw new Error("cancelled");
-    }
+    stopIfCancelled();
     const m = moves[i];
     const isWhite = m.color === "w";
     const san = m.san;
@@ -4700,6 +4780,8 @@ async function runLocalWasmAnalysisUncached(game, cacheKey) {
     setLoadingProgress(i + 1, totalMoves, startedAt);
     if (state.loadingBoard) state.loadingBoard.position(postFen);
   }
+
+  stopIfCancelled(); // left during the last move: don't open the review over another page
 
   // Keep shared worker warm for the next review / live eval (do not terminate).
 
@@ -5240,7 +5322,7 @@ function updateCoachBubbleWithLiveEval(lines) {
 }
 
 // ── Onboarding Authentication & Lobby Navigation ──
-function enterPlayLobby() {
+function refreshPlayLobby() {
   const phone = localStorage.getItem("userPhone");
   if (!phone) return;
 
@@ -5252,7 +5334,6 @@ function enterPlayLobby() {
   }
 
   loadPendingChallenges();
-  showView("view-play");
 }
 
 function initPhoneAuth() {
@@ -5272,7 +5353,7 @@ function initPhoneAuth() {
         resetAuthOverlay();
         $("auth-overlay").classList.remove("hidden");
       } else {
-        enterPlayLobby();
+        goToRoute("play");
       }
     });
   }
@@ -5280,9 +5361,7 @@ function initPhoneAuth() {
   // Play Lobby Lobby: Back to home
   const playBackBtn = $("play-back");
   if (playBackBtn) {
-    playBackBtn.addEventListener("click", () => {
-      showView("view-home");
-    });
+    playBackBtn.addEventListener("click", () => goToRoute("home"));
   }
 
   function resetAuthOverlay() {
@@ -5309,14 +5388,14 @@ function initPhoneAuth() {
     const rawPhone = $("input-phone").value.trim();
     if (!rawPhone) return alert("Please enter your phone number.");
 
+    const btn = $("btn-submit-auth");
+    btn.disabled = true; // a second click would ask for a second text message
     try {
-      const res = await fetch("/api/auth", {
+      const data = await serverJson("/api/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone: rawPhone })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Authentication failed");
+      }, "Authentication failed");
 
       $("auth-phone-group").classList.add("hidden");
       $("auth-otp-group").classList.remove("hidden");
@@ -5330,6 +5409,8 @@ function initPhoneAuth() {
       $("auth-instruction").textContent = msg;
     } catch (err) {
       alert("Error: " + err.message);
+    } finally {
+      btn.disabled = false;
     }
   });
 
@@ -5339,14 +5420,14 @@ function initPhoneAuth() {
     const rawOtp = $("input-otp").value.trim();
     if (!rawPhone || !rawOtp) return alert("Please enter both phone number and verification code.");
 
+    const btn = $("btn-verify-auth");
+    btn.disabled = true; // the server allows three tries, so don't spend two on one click
     try {
-      const res = await fetch("/api/auth/verify", {
+      const data = await serverJson("/api/auth/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone: rawPhone, code: rawOtp })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Verification failed");
+      }, "Verification failed");
 
       localStorage.setItem("userPhone", data.phone);
       localStorage.setItem("sessionToken", data.token);
@@ -5354,7 +5435,7 @@ function initPhoneAuth() {
 
       if (window.authRedirectView === "view-play") {
         window.authRedirectView = null;
-        enterPlayLobby();
+        goToRoute("play");
       } else if (window.authRedirectView === "voice-tab") {
         window.authRedirectView = null;
         loadUserSavedGames();
@@ -5364,6 +5445,8 @@ function initPhoneAuth() {
       }
     } catch (err) {
       alert("Error: " + err.message);
+    } finally {
+      btn.disabled = false;
     }
   });
 
@@ -5418,29 +5501,30 @@ function initPvpChallengeUI() {
     const opponentInput = $("pvp-opponent-phone");
     const opponentPhone = opponentInput.value.trim();
     const statusEl = $("pvp-challenge-status");
-    if (!phone) return alert("Please sign in with your phone number first.");
+    if (!phone) return $("btn-home-play").click(); // asks for the phone number
     if (!opponentPhone) return alert("Please enter an opponent phone number.");
 
     statusEl.classList.remove("hidden");
     statusEl.textContent = "Sending challenge…";
+    btn.disabled = true;
 
     try {
       const token = localStorage.getItem("sessionToken") || "";
-      const res = await fetch("/api/voice/challenge", {
+      await serverJson("/api/voice/challenge", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "Authorization": `Bearer ${token}`
         },
         body: JSON.stringify({ phone, opponent_phone: opponentPhone })
-      });
-      const data = await res.json();
-      if (!res.ok || data.error) throw new Error(data.error || "Failed to send challenge");
+      }, "Failed to send challenge");
 
       statusEl.textContent = "Challenge sent! Call in as White to make your first move.";
       opponentInput.value = "";
     } catch (err) {
       statusEl.textContent = "Error: " + err.message;
+    } finally {
+      btn.disabled = false;
     }
   });
 }
@@ -5452,13 +5536,11 @@ async function loadPendingChallenges() {
 
   try {
     const token = localStorage.getItem("sessionToken") || "";
-    const res = await fetch(`/api/voice/pending_challenges?phone=${phone}`, {
+    const data = await serverJson(`/api/voice/pending_challenges?phone=${phone}`, {
       headers: {
         "Authorization": `Bearer ${token}`
       }
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Failed to load challenges");
+    }, "Failed to load challenges");
 
     const challenges = data.challenges || [];
     if (!challenges.length) {
@@ -5468,7 +5550,7 @@ async function loadPendingChallenges() {
 
     container.innerHTML = challenges.map(c => `
       <div class="pvp-pending-item" data-game-id="${c.game_id}">
-        <span>📞 ${c.from_phone} challenged you</span>
+        <span>📞 ${escapeHtml(c.from_phone)} challenged you</span>
         <div class="pvp-pending-actions">
           <button class="pvp-accept" data-action="accept">Accept</button>
           <button data-action="decline">Decline</button>
@@ -5486,7 +5568,7 @@ async function loadPendingChallenges() {
       item.querySelector('[data-action="decline"]').addEventListener("click", async () => {
         try {
           const token = localStorage.getItem("sessionToken") || "";
-          await fetch("/api/voice/decline_challenge", {
+          await serverJson("/api/voice/decline_challenge", {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -5501,7 +5583,7 @@ async function loadPendingChallenges() {
       });
     });
   } catch (err) {
-    container.innerHTML = `<div class="pvp-pending-item empty">Error loading challenges: ${err.message}</div>`;
+    container.innerHTML = `<div class="pvp-pending-item empty">Error loading challenges: ${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -5515,13 +5597,11 @@ async function loadUserSavedGames() {
 
   try {
     const token = localStorage.getItem("sessionToken") || "";
-    const res = await fetch(`/api/games?phone=${phone}`, {
+    const data = await serverJson(`/api/games?phone=${phone}`, {
       headers: {
         "Authorization": `Bearer ${token}`
       }
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Failed to load games");
+    }, "Failed to load games");
 
     const games = data.games || [];
     if (!games.length) {
@@ -5539,10 +5619,10 @@ async function loadUserSavedGames() {
             <span>📅 ${date}</span>
             <span>🏁 ${result}</span>
           </div>
-          <div class="game-item-accs">
+          ${g.white_accuracy && g.black_accuracy ? `<div class="game-item-accs">
             <span class="game-acc-val game-acc-white">W: ${Math.round(g.white_accuracy)}%</span>
             <span class="game-acc-val game-acc-black">B: ${Math.round(g.black_accuracy)}%</span>
-          </div>
+          </div>` : ""}
         </div>
       `;
     }).join("");
@@ -5555,54 +5635,29 @@ async function loadUserSavedGames() {
     });
 
   } catch (err) {
-    container.innerHTML = `<div class="game-history-item empty">Error loading games: ${err.message}</div>`;
+    container.innerHTML = `<div class="game-history-item empty">Error loading games: ${escapeHtml(err.message)}</div>`;
   }
 }
 
-// Loads any game by id (saved-games list, or a shared "?game=" review link) — sets
-// state.currentGame first since renderAnalysis() reads g.player_color/time_control/
-// opening off it immediately, and would throw on a null currentGame otherwise.
+// Loads any game by id (saved-games list, live games, or a shared "?game=" review
+// link) and reviews it on this device, like every other game.
 async function loadGameById(gameId) {
   try {
-    const res = await fetch(`/api/game/${gameId}`);
-    const data = await res.json();
-    if (!res.ok || data.error) throw new Error(data.error || "Game not found");
-
-    state.currentGame = {
-      white_player: data.white_player,
-      black_player: data.black_player,
-      player_color: "White",
-      result: data.result,
-      time_control: "",
-      opening: data.opening || "Unknown Opening",
-    };
-    showView("view-analysis");
-    loadPgnGame(data.pgn, gameId);
+    const data = await serverJson(`/api/game/${encodeURIComponent(gameId)}`, undefined, "Game not found");
+    const chess = new Chess();
+    if (!data.pgn || !chess.load_pgn(normalizePgn(data.pgn)) || !chess.history().length) {
+      throw new Error("No moves have been played in this game yet.");
+    }
+    const game = gameFromPgn(data.pgn);
+    // A live game keeps growing, so its saved review only counts for this many moves
+    game.id = game.url = `server_${gameId}_${chess.history().length}`;
+    game.white = data.white_player || game.white;
+    game.black = data.black_player || game.black;
+    game.opening = data.opening || "Phone game";
+    startAnalysis(game);
   } catch (err) {
     alert("Error loading game: " + err.message);
   }
-}
-
-function loadPgnGame(pgn, gameId = null) {
-  const phone = localStorage.getItem("userPhone") || "";
-  const token = localStorage.getItem("sessionToken") || "";
-  const bodyData = { pgn: pgn, mode: state.analysisMode, phone: phone, token: token };
-  if (gameId) {
-    bodyData.game_id = gameId;
-  }
-  fetch("/api/analyze", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(bodyData)
-  })
-  .then(res => res.json())
-  .then(data => {
-    if (data.error) throw new Error(data.error);
-    pollAnalysis(data.task_id);
-  })
-  .catch(err => {
-    alert("Error loading game: " + err.message);
-  });
 }
 
 // ── Web Speech API microphone call flow ──
@@ -5729,7 +5784,10 @@ function connectVoiceCall(botName, personality) {
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: formData.toString()
   })
-  .then(res => res.text())
+  .then(res => {
+    if (!res.ok) throw new Error(`Voice server answered ${res.status}`);
+    return res.text();
+  })
   .then(xmlText => {
     if (!isCallActive) return;
     const sayText = applyTwimlState(xmlText) || `Connected to ${botName}`;
@@ -5819,6 +5877,7 @@ async function sendMoveToVoiceBackend(speechResult) {
       body: formData.toString()
     });
 
+    if (!res.ok) throw new Error(`Voice server answered ${res.status}`);
     const xmlText = await res.text();
     const sayText = applyTwimlState(xmlText) || "I made a move.";
 

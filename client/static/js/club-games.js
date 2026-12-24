@@ -100,7 +100,7 @@ window.ClubGames = (() => {
     const body = String(text || "").replace(/^\s*\[(\w+)\s+"(.*)"\]\s*$/gm, (_, k, v) => { tags[k] = v; return ""; }).trim();
     const known = v => (v && !/^\?/.test(v) ? v : "");
     const chess = new Chess();
-    const hasMoves = /\d+\./.test(body);
+    const hasMoves = /\d+\.|^[a-hKQRBNO]/.test(body); // some pasted games have no move numbers
     const damaged = !text || (check && hasMoves && !chess.load_pgn(body));
     const sans = check ? chess.history() : readSans(body);
     const extra = { ...tags };
@@ -160,9 +160,13 @@ window.ClubGames = (() => {
         onProgress?.(i, parts.length);
         await new Promise(r => setTimeout(r)); // let the screen update
       }
-      const g = fromPgn(`${stamp}-${i}`, parts[i]);
+      const pgn = normalizePgn(parts[i]);
+      const g = fromPgn(`${stamp}-${i}`, pgn);
       // Games from a set-up position can't be replayed from move one
       if (g.damaged || !g.sans.length || g.extra.FEN) { out.unreadable++; continue; }
+      const end = new Chess();
+      g.sans.forEach(san => end.move(san));
+      g.result = pgnResult(g.result, pgn, end);
       const key = sameGame(g);
       if (known.has(key)) { out.duplicates++; out.ids.push(known.get(key)); continue; }
       g.analysis = analysis;
@@ -553,6 +557,7 @@ window.ClubGames = (() => {
       state.currentGame = state.result = null;
       sessionStorage.removeItem(ACTIVE_REVIEW_KEY);
     }
+    if (state.interruptedGame?.club_id === id) state.interruptedGame = null;
     if (localStorage.getItem(OPEN_KEY) === id) localStorage.removeItem(OPEN_KEY);
     if (game?.id === id) game = null;
     list = list.filter(x => x.id !== id);
@@ -619,7 +624,10 @@ window.ClubGames = (() => {
     $("my-games-search").addEventListener("input", renderList);
     $("my-games-export").addEventListener("click", () => sharePgnFile(
       list.filter(g => !g.damaged).map(g => toPgn(g)).join("\n"), `ChessNow-games-${today()}.pgn`
-    ));
+    ).catch(err => {
+      console.error("Exporting the games failed", err);
+      window.alert("The games couldn't be exported.");
+    }));
     $("my-games-list").addEventListener("click", e => {
       const btn = e.target.closest("button");
       if (btn?.dataset.open) open(btn.dataset.open);
