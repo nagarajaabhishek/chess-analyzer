@@ -1,3 +1,5 @@
+> **Replaced** by the split into website, iPhone and Android repositories (`docs/designs/frontend-repo-split.md`). Kept for reference.
+
 # Repository Split Analysis: ChessNow Analyzer vs. ChessNow Voice
 
 This document analyzes the technical and product requirements of the **ChessNow Analyzer** and the **Voicebot telephony service** to evaluate whether they should be split into separate repositories, and provides a proposed architectural roadmap for the split.

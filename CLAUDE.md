@@ -3,7 +3,7 @@
 > **Official product name: ChessNow.** All user-facing copy (web, voice prompts, SMS, App Store) says **ChessNow**. "ChessLens" and "Voice Chessbot" are retired codenames — do not reintroduce them. Exception: the iOS bundle ID `com.abhisheknagaraja.chesslens` is permanent and must never change.
 
 Decoupled codebase containing:
-1. **`client/`**: The client-side, local-first web/mobile chess analyzer (**ChessNow Analyzer**) and iOS Capacitor wrapper.
+1. **`client/`**: The client-side, local-first web/mobile chess analyzer (**ChessNow Analyzer**), also shown by the iPhone and Android apps.
 2. **`server/`**: The cloud-dependent telephony/voice bot platform (**ChessNow Voice**).
 
 ---
@@ -14,8 +14,7 @@ Decoupled codebase containing:
 * **Stack**: Vanilla HTML/JS, framework-free (no npm build steps).
 * **Assets**: [client/static/index.html](file:///Users/abhisheknagaraja/Documents/chess-analyzer/client/static/index.html), [client/static/app.js](file:///Users/abhisheknagaraja/Documents/chess-analyzer/client/static/app.js), [client/static/style.css](file:///Users/abhisheknagaraja/Documents/chess-analyzer/client/static/style.css).
 * **Stockfish**: Client-side Stockfish WASM worker lives in `client/static/js/`.
-* **Capacitor Mobile Config**: [client/capacitor.config.json](file:///Users/abhisheknagaraja/Documents/chess-analyzer/client/capacitor.config.json).
-* **Capacitor Commands**: All Capacitor CLI commands (e.g. `npx cap sync ios`) must be executed from **within the `client/` directory**.
+* **Apps**: The iPhone and Android apps are in [chessnow-ios](https://github.com/nagarajaabhishek/chessnow-ios) and [chessnow-android](https://github.com/nagarajaabhishek/chessnow-android). They show `client/static`; a change here reaches them through a pull request there.
 
 ### 📞 Telephony Server (`server/`)
 * **Stack**: Python Flask API server + SQL database.
@@ -35,16 +34,8 @@ pip install -r requirements.txt
 python3 app.py
 ```
 * **Port**: Runs on port **5174**.
-* **Development Static Route**: The Flask server dynamically falls back to serving static files from `../client/static` during local testing.
+* **Development Static Route**: The Flask server serves the website from `../client/static`, locally and on chessnow.app.
 * **Environment variables**: Loaded from `server/.env`. Never commit this file.
-
-### Mobile App Build & Sync
-Run from within the `client/` directory:
-```bash
-cd client
-npm install
-npx cap sync ios
-```
 
 ---
 
