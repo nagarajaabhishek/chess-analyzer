@@ -2,6 +2,10 @@
 
 Reviewed 2026-12-24. Review only: no app code was changed.
 
+**Update, 24 December 2026:** changes 1 to 5 in the ranked list are now made in `client/static`, one commit each. They were checked on a small Android emulator (360x640) and an iPhone SE simulator. The rest of this report describes the apps before those changes.
+
+**Still open, Android:** in a review, the emulator (Android 16, WebView 133) draws parts of the board a second time in the gaps between cards, and at 412 px width over the player and best-line rows. It happens with and without these changes. The page itself is correct: Chromium's own capture of it is clean. Check it on a real Android phone before a release.
+
 ## 1. Verdict
 
 **The chess part is good enough for a real app. Everything around it is still a website.** Recording a game, analyzing it offline and stepping through mistakes work well on both phones.
