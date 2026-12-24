@@ -1108,7 +1108,7 @@
       </div>
 
       <!-- Phones: everything below the board, so the board itself never moves.
-           Best line → moves → coach → tools, with the step buttons docked. -->
+           Best line → coach → moves → tools, with the step buttons docked. -->
       <div class="mobile-engine-wrap">
         <div id="mobile-engine-lines" class="engine-lines-list mobile-engine-lines" aria-label="Best lines">
           <div class="engine-line-item empty">Loading evaluation…</div>
@@ -1117,8 +1117,6 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
         </button>
       </div>
-
-      <div class="mobile-moves-scroll" id="mobile-moves-list"></div>
 
       <!-- Mobile-only coach (desktop coach lives in the sidebar like Chess.com) -->
       <div id="coach-panel" class="coach-panel coach-panel--mobile hidden">
@@ -1131,6 +1129,9 @@
           <div id="coach-text" class="coach-text">Select a move to begin analysis.</div>
         </div>
       </div>
+
+      <div class="mobile-moves-scroll" id="mobile-moves-list"></div>
+
 
       <button id="btn-main-line" class="main-line-btn hidden" title="Return to main game line">↩ Back to main line</button>
 
