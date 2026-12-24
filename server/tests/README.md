@@ -25,3 +25,10 @@ The comments always work without AI. To let a model word them, set one of these 
 
 - `THARA_LOCAL_AI=gemma4:e4b` uses that model in Ollama on the same computer.
 - `GEMINI_API_KEY` uses Gemini when no local model is set.
+
+## The agent
+
+When the fixed rules don't understand a caller, `agent.py` lets the same AI pick one action from a
+list. `test_agent.py` covers it with a fake AI. It works with `THARA_LOCAL_AI` at once. Gemini would
+send the caller's words to Google, so it also needs `THARA_AGENT_GEMINI=true`. Set that only once the
+privacy page says so. Without it, Gemini words the comments and callers get the fixed rules alone.

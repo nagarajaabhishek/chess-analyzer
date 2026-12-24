@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 # database at import time. load_dotenv() does not override variables that are set.
 _TMP = tempfile.mkdtemp(prefix="chessnow-tests-")
 for _name in ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_PHONE_NUMBER",
-              "GEMINI_API_KEY", "THARA_LOCAL_AI", "ADMIN_TOKEN", "BASE_URL",
+              "GEMINI_API_KEY", "THARA_LOCAL_AI", "THARA_AGENT_GEMINI", "ADMIN_TOKEN", "BASE_URL",
               "FLASK_ENV", "ENV", "TWILIO_USE_LOCAL_WHISPER",
               "FEEDBACK_EMAIL", "RESEND_API_KEY"):
     os.environ[_name] = ""
@@ -145,7 +145,7 @@ def isolated(monkeypatch):
     monkeypatch.setattr(FakeEngine, "calls", [])
     monkeypatch.setattr(server, "_library", {p.id: p for p in PUZZLES})
     monkeypatch.setattr(server.random, "gauss", lambda mean, spread: mean)  # no mistakes unless a test wants them
-    for store in (server.pending_otps, server.otp_rate_limits):
+    for store in (server.pending_otps, server.otp_rate_limits, server.agent._asked):
         store.clear()
     with server.app.app_context():
         for model in (AuthSession, CallLog, CallTurn, EventLog, Game, Practice, PuzzleResult, User):
