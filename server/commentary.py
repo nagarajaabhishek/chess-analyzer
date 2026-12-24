@@ -302,8 +302,8 @@ def _denied(pattern, clause, some=False):
 
 # ── The language model ──
 
-def ask_ai(prompt):
-    """The model's sentence, or "" if none is set up or it fails.
+def ask_ai(prompt, timeout=AI_TIMEOUT, temperature=0.7):
+    """The model's answer, or "" if none is set up or it fails.
 
     THARA_LOCAL_AI names a model in Ollama, for example gemma4. Otherwise Gemini is
     used if GEMINI_API_KEY is set.
@@ -312,10 +312,10 @@ def ask_ai(prompt):
     try:
         if local:
             url = os.environ.get("OLLAMA_URL") or "http://localhost:11434"
-            response = requests.post(f"{url}/api/chat", timeout=AI_TIMEOUT, json={
+            response = requests.post(f"{url}/api/chat", timeout=timeout, json={
                 "model": local, "stream": False, "think": False, "keep_alive": "10m",
                 "messages": [{"role": "user", "content": prompt}],
-                "options": {"num_predict": 80, "temperature": 0.7}})
+                "options": {"num_predict": 80, "temperature": temperature}})
             response.raise_for_status()
             body = response.json()
             text, finished = body["message"]["content"], body.get("done_reason") == "stop"
@@ -324,9 +324,9 @@ def ask_ai(prompt):
             # The key goes in a header: in the URL it would end up in error messages.
             response = requests.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                headers={"x-goog-api-key": key}, timeout=AI_TIMEOUT, json={
+                headers={"x-goog-api-key": key}, timeout=timeout, json={
                     "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"maxOutputTokens": 80, "temperature": 0.7,
+                    "generationConfig": {"maxOutputTokens": 80, "temperature": temperature,
                                          "thinkingConfig": {"thinkingBudget": 0}}})
             response.raise_for_status()
             answer = response.json()["candidates"][0]
@@ -334,7 +334,7 @@ def ask_ai(prompt):
         else:
             return ""
     except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as e:
-        print(f"⚠️ Comment AI failed: {type(e).__name__}")
+        print(f"⚠️ AI failed: {type(e).__name__}")
         return ""
     return " ".join(text.split()).strip("\"' ") if finished else ""
 

@@ -40,6 +40,7 @@ tasks = {}  # In-memory task store
 
 # ── Database Configuration ──
 from models import db, AuthSession, User, Game, CallLog, CallTurn, EventLog, Feedback, Practice, PuzzleResult
+import agent
 import commentary
 import lessons
 import puzzles
@@ -1573,6 +1574,22 @@ def _thara_comment(board, style):
         return ""
 
 
+def _explain_last_move(board):
+    """Stockfish's verdict on the caller's last move, for "why?" and "explain my last move"."""
+    if len(board.move_stack) < 2:
+        return "You haven't made a move yet."
+    path = find_stockfish()
+    try:
+        if not path:
+            raise FileNotFoundError("no Stockfish")
+        with chess.engine.SimpleEngine.popen_uci(path) as engine:
+            facts = commentary.find_facts(engine, board)
+    except Exception as e:
+        print(f"⚠️ Explanation failed: {type(e).__name__}: {e}")
+        return "Sorry, I can't look at that move right now."
+    return commentary.prewritten(facts) or "That was a reasonable move."
+
+
 def get_call_phone(call_sid):
     """Fetch call metadata from Twilio REST API to look up the caller's phone number."""
     if not all([TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN]):
@@ -3001,13 +3018,15 @@ def _clear_pending(game):
 def _pending_moves(game, board, phone_clean):
     """(kind, legal moves) of the question this caller still has to answer.
 
-    kind is "confirm", "promotion", "which" or None. In a friend game the question
+    kind is "confirm", "promotion", "which", "hint" (no moves) or None. In a friend game the question
     belongs to whoever is to move, so the other player never sees it.
     """
     if game.source == "voice_pvp":
         turn_phone = game.white_phone if board.turn == chess.WHITE else game.black_phone
         if turn_phone != phone_clean:
             return None, []
+    if game.pending_confirmation_uci == "hint":
+        return "hint", []
     if game.pending_confirmation_uci:
         kind, ucis = "confirm", [game.pending_confirmation_uci]
     elif game.pending_promotion_uci:
@@ -3030,16 +3049,16 @@ def _pending_origins(moves):
     return list(OrderedDict.fromkeys(chess.square_name(m.from_square) for m in moves))
 
 
-def _pending_prompt(game, board, phone_clean):
-    """TwiML for the open question, or None."""
+def _pending_prompt(game, board, phone_clean, first=None):
+    """TwiML for the open question, or None. `first` replaces its wording this once."""
     kind, moves = _pending_moves(game, board, phone_clean)
     heard = _heard_query(game, board, phone_clean)
     if not kind:
         return None
     question, reminder = _question_words(kind, board, moves)
-    action = {"confirm": "confirm_move", "promotion": "process_promotion", "which": "process_move"}[kind]
+    action = {"confirm": "confirm_move", "hint": "confirm_move", "promotion": "process_promotion", "which": "process_move"}[kind]
     return f"""
-    <Say>{_xml_escape(question)}</Say>
+    <Say>{_xml_escape(first or question)}</Say>
     <Gather input="dtmf speech" numDigits="1" action="/api/voice/{action}{heard}" timeout="5" speechTimeout="auto" hints="{QUESTION_HINTS[kind]}">
         <Say>{_xml_escape(reminder)}</Say>
     </Gather>
@@ -3047,12 +3066,15 @@ def _pending_prompt(game, board, phone_clean):
     """
 
 
-QUESTION_HINTS = {"confirm": "yes, no, play, cancel, try again", "promotion": "queen, rook, bishop, knight",
+QUESTION_HINTS = {"confirm": "yes, no, play, cancel, try again", "hint": "yes, no",
+                  "promotion": "queen, rook, bishop, knight",
                   "which": CHESS_VOCABULARY_HINTS}
 
 
 def _question_words(kind, board, moves):
-    """(question, reminder) that settle which of these legal moves was meant."""
+    """(question, reminder) that settle which of these legal moves was meant, or whether a hint is wanted."""
+    if kind == "hint":
+        return "Would you like a hint?", "Press 1 or say yes for a hint, or say no."
     if kind == "confirm":
         return (f"I heard {_san_to_speech(board.san(moves[0]))}. Press 1 or say yes to play it, or say no to try again.",
                 "Press 1 or say yes to play it, or say no to try again.")
@@ -3113,6 +3135,19 @@ def _follow_interpretation(game, board, phone_clean, reading):
     return make_twiml_response(_pending_prompt(game, board, phone_clean))
 
 
+def _did_you_mean(board, move):
+    return (f"Did you mean {commentary.say_move(board, move)}? "
+            "Press 1 or say yes to play it, or say no to try again.")
+
+
+def _wants_hint(digits, speech):
+    """True, False or None (unclear) for the answer to "Would you like a hint?"."""
+    if digits:
+        return {"1": True, "2": False}.get(digits)
+    # "play" means yes to a move, but not here
+    return speech_moves.yes_no(re.sub(r"\bplay\b", "", speech.lower()), extra_yes=("ok", "okay", "please"))
+
+
 def _settle_question(kind, pending, board, digits, speech):
     """(reading if they changed their mind, the moves they chose, refused) for the answer to an open question."""
     chosen, refused = [], False
@@ -3161,6 +3196,19 @@ def _answer_open_question(game, board, phone_clean, digits, speech):
     if not kind:
         return None
     ask_again = _pending_prompt(game, board, phone_clean)
+
+    if kind == "hint":
+        reading = speech_moves.interpret(speech, board)
+        if reading.moves:
+            return _follow_interpretation(game, board, phone_clean, reading)
+        wanted = _wants_hint(digits, speech)
+        if wanted is not None:
+            _clear_pending(game)
+            db.session.commit()
+            request.turn_result = "command"
+            return _say_and_continue(_answer_board_question(game, board, phone_clean, "hint") if wanted else "Okay.")
+        _bump_call_stats(retries=1)
+        return make_twiml_response("<Say>Sorry, I didn't catch that.</Say>" + ask_again)
 
     changed, chosen, refused = _settle_question(kind, pending, board, digits, speech)
     if changed:
@@ -3244,7 +3292,14 @@ def _answer_board_question(game, board, phone_clean, speech):
             res_speech = _square_query_to_speech(board, sq)
             return res_speech
 
-    # 4. Last move
+    # 4. Their last move, explained. Not in friend games, where it would be engine help.
+    # Until Thara has answered a move there is nothing to explain yet.
+    if game.source == "voice_bot" and re.search(r"\b(explain|why)\b", intent_clean):
+        if (board.turn == chess.WHITE) != (_caller_color(game, phone_clean) == "white"):
+            return None
+        return _explain_last_move(board)
+
+    # 5. Last move
     if any(k in intent_clean for k in ("last move", "previous move", "what did you play", "what did you move")):
         res_speech = _last_move_to_speech(board)
         if board.move_stack:
@@ -3254,24 +3309,27 @@ def _answer_board_question(game, board, phone_clean, speech):
             res_speech = f"Last move: {player_name} played {res_speech}."
         return res_speech
 
-    # 5. Game status / material count difference
+    # 6. Game status / material count difference
     if any(k in intent_clean for k in ("whose turn", "status", "score", "material", "who to move")):
         res_speech = _game_status_to_speech(board, _caller_color(game, phone_clean))
         return res_speech
 
-    # 6. Spoken help menu
+    # 7. Spoken help menu
     if any(k in intent_clean for k in ("help", "commands", "what can i say", "what commands")):
         res_speech = "You can say a move like, knight to f3, or castle. You can also ask, repeat position, what's on e4, last move, whose turn, or say hint, resign, draw, or takeback."
         if game.source == "voice_pvp":
             res_speech = "You can say a move like, knight to f3, or castle. You can also ask, repeat position, what's on e4, last move, or whose turn, or say resign, or offer a draw."
         return res_speech
 
-    # 7. Something else to do on this call
+    # 8. Something else to do on this call
     if game.source == "voice_bot" and _wanted(speech) in ("puzzle", "lesson"):
         return "Let's finish this game first. Or, to end it, say: I resign."
 
-    # 8. Engine hint — the forgiveness feature (bot games only, 3 per game)
+    # 9. Engine hint — the forgiveness feature (bot games only, 3 per game)
     if any(k in intent_clean for k in ("hint", "suggest a move", "what would you play", "what should i play", "help me out")):
+        if game.pending_confirmation_uci == "hint":  # asked for in full while she was offering one
+            _clear_pending(game)
+            db.session.commit()
         if game.source != "voice_bot":
             res_speech = "Hints are only available in games against me, not against another player."
         elif (game.hints_used or 0) >= 3:
@@ -3297,6 +3355,57 @@ def _answer_board_question(game, board, phone_clean, speech):
                 res_speech = "Sorry, I can't calculate a hint right now. Trust your instincts."
         return res_speech
     return None
+
+
+EXACT_WORDS = {"resign": "To resign, say: I resign.",
+               "draw": "To offer a draw, say: offer a draw.",
+               "takeback": "To undo your last move, say: take back."}
+AGENT_LOST = "Sorry, I didn't catch that. Say help to hear what you can do."
+# What the agent chose, as words the rules know. Never words that end a game or change a move.
+AGENT_WORDS = {"last_move": "last move", "turn": "whose turn", "help": "help", "explain": "explain",
+               "puzzle": "puzzle", "lesson": "lesson", "hint": "hint"}
+
+
+def _agent_in_game(game, board, phone_clean, speech):
+    """Let the AI say what the caller wants in a game against Thara, and do that. None if it can't.
+
+    It is asked without the live-games lock, so the game is checked again afterwards.
+    """
+    choice = agent.choose(speech, "game", agent.GAME, request.call_sid)
+    if not choice:
+        return None
+    with _live_games():
+        if not _still_at(game, board) or _pending_moves(game, board, phone_clean)[0]:
+            return make_twiml_response("<Redirect>/api/voice?resume=1</Redirect>")
+        if choice.action == "move":
+            move = agent.one_move(choice.detail, board)
+            if not move:
+                return None
+            _clear_pending(game)
+            game.pending_confirmation_uci = move.uci()
+            db.session.commit()
+            _bump_call_stats(confirms=1)
+            return make_twiml_response(_pending_prompt(game, board, phone_clean, first=_did_you_mean(board, move)))
+        if choice.action == "hint" and (game.hints_used or 0) < 3:
+            _clear_pending(game)
+            game.pending_confirmation_uci = "hint"
+            db.session.commit()
+            request.turn_result = "command"
+            return make_twiml_response(_pending_prompt(game, board, phone_clean))
+
+    if choice.action == "again":
+        _bump_call_stats(retries=1)
+        return _say_and_continue(AGENT_LOST)
+    request.turn_result = "command"
+    if choice.action in EXACT_WORDS:
+        return _say_and_continue(EXACT_WORDS[choice.action])
+    if choice.action == "read":
+        words = ("my pieces", "your pieces")
+    elif choice.action == "square":
+        words = (f"what's on {choice.detail}",)
+    else:
+        words = (AGENT_WORDS[choice.action],)
+    return _say_and_continue(" ".join(_answer_board_question(game, board, phone_clean, w) for w in words))
 
 
 @app.route("/api/voice/process_move", methods=["GET", "POST"])
@@ -3350,10 +3459,8 @@ def process_voice_move():
                 return make_twiml_response("<Say>Invalid key. Press 1 to resign, 2 for a draw, or 3 for a takeback.</Say><Redirect>/api/voice</Redirect>")
 
         if command and not certain:
-            how = {"resign": "I heard the word resign. To resign, say: I resign.",
-                   "draw": "I heard the word draw. To offer a draw, say: offer a draw.",
-                   "takeback": "To undo your last move, say: take back."}[command]
-            return _say_and_continue(how)
+            heard = "" if command == "takeback" else f"I heard the word {command}. "
+            return _say_and_continue(heard + EXACT_WORDS[command])
 
         if command == "resign":
             result = "0-1" if _caller_color(game, phone_clean) == "white" else "1-0"
@@ -3384,6 +3491,10 @@ def process_voice_move():
         reading = speech_moves.interpret(speech, board)
         if reading.moves:
             return _follow_interpretation(game, board, phone_clean, reading)
+        if reading.kind == "unknown":
+            answer = _agent_in_game(game, board, phone_clean, speech)
+            if answer:
+                return answer
 
         _bump_call_stats(retries=1)
         if len(speech.split()) > 6:  # talk in the room rather than a move
@@ -3636,8 +3747,9 @@ def _puzzle_position(row):
             f"You are {you}{check}. Find the best move. Take your time.")
 
 
-def _practice_say(row, message, quiet=0):
-    """Speak, then wait for the next answer. After a finished puzzle or lesson, offer the next."""
+def _practice_say(row, message, quiet=0, first=None):
+    """Speak, then wait for the next answer. After a finished puzzle or lesson, offer the next.
+    `first` replaces the wording of the open question this once."""
     if row.result and row.kind == "lesson":
         following = int(row.item) + 1
         if following > len(lessons.LESSONS):
@@ -3651,7 +3763,7 @@ def _practice_say(row, message, quiet=0):
         kind, ucis = json.loads(row.question)
         moves = [chess.Move.from_uci(u) for u in ucis]
         question, reminder = _question_words(kind, _practice_board(row), moves)
-        message, hints = (f"{message} {question}".strip() if not quiet else reminder), QUESTION_HINTS[kind]
+        message, hints = (f"{message} {first or question}".strip() if not quiet else reminder), QUESTION_HINTS[kind]
     return make_twiml_response(f"""
     <Say>{_xml_escape(message)}</Say>
     <Gather input="dtmf speech" numDigits="1" action="/api/voice/practice/answer?step={row.step}" timeout="{PRACTICE_QUIET_SECONDS}" speechTimeout="auto" hints="{hints}"/>
@@ -3725,8 +3837,66 @@ def voice_practice_answer():
         if not digits and not speech:
             request.turn_result = "silence"
             return _practice_say(row, "I didn't hear anything. Say your answer, or say repeat.")
-        judge = _lesson_answer if row.kind == "lesson" else _puzzle_answer
-        return judge(row, phone_clean, digits, speech)
+        answer = _practice_judge(row, phone_clean, digits, speech)
+        if answer:
+            return answer
+        kind, item, step = row.kind, row.item, row.step
+        if kind == "puzzle":
+            allowed = agent.PUZZLE
+        else:
+            allowed = agent.LESSON_MOVE if isinstance(_lesson_step(row), lessons.Move) else agent.LESSON_QUESTION
+
+    # The rules found nothing. Ask the AI without the lock, then make sure nothing has changed.
+    choice = agent.choose(speech, kind, allowed, request.call_sid)
+    with _live_games():
+        row, elsewhere = _open_practice(phone_clean)
+        if elsewhere:
+            return elsewhere
+        if row.result or (row.kind, row.item, row.step) != (kind, item, step):
+            return _practice_say(row, "" if row.result else _practice_task(row))
+        answer = _agent_in_practice(row, phone_clean, choice) if choice else None
+        if answer:
+            return answer
+        _bump_call_stats(retries=1)
+        if choice and choice.action == "again":
+            return _practice_say(row, AGENT_LOST)
+        return _practice_say(row, "Sorry, I didn't catch that. Say repeat to hear it again, or say hint."
+                             if row.kind == "lesson" else
+                             "Sorry, I didn't catch that. Say a move, or say hint, repeat or stop.")
+
+
+def _practice_judge(row, phone_clean, digits, speech):
+    """The reply to an answer, or None if the rules don't understand it. Needs the live-games lock."""
+    return (_lesson_answer if row.kind == "lesson" else _puzzle_answer)(row, phone_clean, digits, speech)
+
+
+def _agent_in_practice(row, phone_clean, choice):
+    """Do what the AI chose in a puzzle or lesson. None if that isn't possible. Needs the live-games lock."""
+    board = _practice_board(row)
+    if choice.action == "move":
+        move = agent.one_move(choice.detail, board)
+        if not move:
+            return None
+        row.step += 1
+        row.question = json.dumps(["confirm", [move.uci()]])
+        db.session.commit()
+        _bump_call_stats(confirms=1)
+        return _practice_say(row, "", first=_did_you_mean(board, move))
+    if choice.action == "again":
+        return None
+    request.turn_result = "command"
+    if choice.action == "hint":
+        row.step += 1
+        row.question = json.dumps(["hint", []])
+        db.session.commit()
+        return _practice_say(row, "")
+    if choice.action == "last_move":
+        last = f"The last move was {_last_move_to_speech(board)}." if board.move_stack else _last_move_to_speech(board)
+        return _practice_say(row, f"{last} What is your move?")
+    if choice.action == "turn":
+        return _practice_say(row, f"It's your turn, and you are {'White' if board.turn else 'Black'}. What is your move?")
+    words = {"read": "repeat", "square": f"what's on {choice.detail}"}.get(choice.action) or AGENT_WORDS[choice.action]
+    return _practice_judge(row, phone_clean, "", words)
 
 
 def _puzzle_command(speech):
@@ -3748,6 +3918,20 @@ def _practice_settle(row, board, digits, speech):
         row.question = None
         return None
     kind, ucis = json.loads(row.question)
+    if kind == "hint":
+        reading = speech_moves.interpret(speech, board) if speech and board else None
+        if reading and reading.moves:
+            row.question = None
+            return _practice_reading(row, board, reading)
+        wanted = _wants_hint(digits, speech)
+        if wanted is None:
+            _bump_call_stats(retries=1)
+            return _practice_say(row, "Sorry, I didn't catch that.")
+        _puzzle_step(row)
+        if wanted:
+            return _practice_judge(row, row.caller, "", "hint")
+        request.turn_result = "command"
+        return _practice_say(row, "Okay. " + ("What is your move?" if row.kind == "puzzle" else _practice_task(row)))
     changed, chosen, refused = _settle_question(kind, [chess.Move.from_uci(u) for u in ucis], board, digits, speech)
     if changed:
         return _practice_reading(row, board, changed)
@@ -3761,7 +3945,7 @@ def _practice_settle(row, board, digits, speech):
 
 
 def _puzzle_answer(row, phone_clean, digits, speech):
-    """Act on one answer to a puzzle. Needs the live-games lock."""
+    """Act on one answer to a puzzle, or None if it wasn't understood. Needs the live-games lock."""
     puzzle = _library[row.item]
     board = _practice_board(row)
 
@@ -3797,8 +3981,7 @@ def _puzzle_answer(row, phone_clean, digits, speech):
                 _bump_call_stats(retries=1)
                 return _practice_say(row, "That isn't legal here. Try again.")
             else:
-                _bump_call_stats(retries=1)
-                return _practice_say(row, "Sorry, I didn't catch that. Say a move, or say hint, repeat or stop.")
+                return None
 
     request.turn_result = "command"
     if command == "repeat":
@@ -3911,7 +4094,7 @@ def _new_lesson(phone_clean, chosen=None):
 
 
 def _lesson_answer(row, phone_clean, digits, speech):
-    """Act on one answer in a lesson. Needs the live-games lock."""
+    """Act on one answer in a lesson, or None if it wasn't understood. Needs the live-games lock."""
     step, board = _lesson_step(row), _practice_board(row)
     is_move = isinstance(step, lessons.Move)
     if row.question:
@@ -3958,8 +4141,7 @@ def _lesson_answer(row, phone_clean, digits, speech):
         if not command and illegal:
             return _lesson_wrong(row, "That isn't possible here.")
         if not command:
-            _bump_call_stats(retries=1)
-            return _practice_say(row, "Sorry, I didn't catch that. Say repeat to hear it again, or say hint.")
+            return None
 
     request.turn_result = "command"
     if command == "stop":
