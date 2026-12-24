@@ -189,6 +189,209 @@ window.ClubGames = (() => {
     return out;
   }
 
+
+  // ── Explored lines ──────────────────────────────────
+  // Kept per game, apart from the cached reviews: those are cleared when the engine changes
+  const LINES_PREFIX = "chessnow_lines_";
+  const reviewKeys = prefix => Object.keys(localStorage)
+    .filter(k => k.startsWith(ReviewMath.REVIEW_CACHE_PREFIX + prefix));
+
+  const readLines = id => {
+    const text = localStorage.getItem(LINES_PREFIX + id);
+    return text === null ? null : GameLines.parse(text);
+  };
+
+  /** Every line known for a game, as it applies to `sans`. */
+  function linesFor(id, sans) {
+    const saved = readLines(id);
+    if (saved) return GameLines.fit(saved.sans, saved.kids, sans);
+    // Games reviewed before lines had their own record
+    let kids = sans.map(() => []).concat([[]]);
+    reviewKeys(`${reviewPrefix(id)}${hash(sans.join(" "))}_`).forEach(k => {
+      try {
+        const old = GameLines.fromReview(JSON.parse(localStorage.getItem(k)));
+        kids = GameLines.merge(sans, kids, GameLines.fit(old.sans, old.kids, sans));
+      } catch (err) { console.warn("Skipped an unreadable review", k, err); }
+    });
+    return kids;
+  }
+
+  /** Save the lines explored in a review of a recorded game. */
+  function keepLines(reviewed, result) {
+    const id = reviewed?.club_id;
+    if (!id || !result?.moves) return;
+    const now = GameLines.fromReview(result);
+    const saved = readLines(id) || { sans: now.sans, kids: linesFor(id, now.sans) };
+    // After an undo the record can cover more moves than the review: keep those too
+    const longer = now.sans.every((san, i) => saved.sans[i] === san) ? saved.sans : now.sans;
+    const kids = GameLines.merge(longer,
+      GameLines.fit(saved.sans, saved.kids, longer), GameLines.fit(now.sans, now.kids, longer));
+    if (GameLines.isEmpty(kids)) return;
+    const text = GameLines.toMovetext(longer, kids);
+    if (text === localStorage.getItem(LINES_PREFIX + id)) return;
+    try {
+      localStorage.setItem(LINES_PREFIX + id, text);
+    } catch (err) {
+      console.warn("Could not save the explored lines (storage full?)", err);
+    }
+  }
+
+  /** Put the saved lines into a review that is about to be shown. */
+  function addLines(reviewed, result) {
+    if (!reviewed?.club_id || !result?.moves) return;
+    const { sans } = GameLines.fromReview(result);
+    GameLines.addToReview(result, sans, linesFor(reviewed.club_id, sans));
+  }
+
+  // ── Copies for backup (used by drive-backup.js) ─────
+  const DELETED_KEY = "chessnow_deleted_games";
+  const deletedIds = () => JSON.parse(localStorage.getItem(DELETED_KEY) || "[]");
+  const setDeleted = (id, deleted) => {
+    const ids = deletedIds().filter(x => x !== id);
+    localStorage.setItem(DELETED_KEY, JSON.stringify(deleted ? [...ids, id] : ids));
+  };
+
+  /** A 53-bit fingerprint: enough to notice that a game changed. */
+  function fingerprint(text) {
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      a = Math.imul(a ^ c, 2654435761);
+      b = Math.imul(b ^ c, 1597334677);
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+  }
+
+  // View settings and the ID don't make a game "changed"
+  const NOT_COMPARED = ["ChessNowId", "ChessNowAnalysis", "ChessNowBoard"];
+
+  /** Read a game's PGN with all its tags, lines and comments. `damaged` when it can't be read. */
+  function readCopy(text) {
+    const tags = {};
+    const body = String(text || "").replace(/^\uFEFF/, "")
+      .replace(/^\s*\[(\w+)\s+"(.*)"\]\s*$/gm, (_, k, v) => { tags[k] = v; return ""; });
+    const label = `${tags.White || "White"} vs ${tags.Black || "Black"}`;
+    let read = null;
+    try { read = GameLines.parse(body); } catch (err) { console.warn("Unreadable game", label, err); }
+    // Without tags or moves it isn't a game; one from a set-up position can't be replayed
+    if (!read || tags.FEN || !(Object.keys(tags).length || read.sans.length)) return { damaged: true, label };
+    return { damaged: false, label, tags, ...read };
+  }
+
+  const writeTags = tags => Object.entries(tags).map(([k, v]) => `[${k} "${v}"]`).join("\n");
+  const withResult = (moves, tags) => [moves, RESULTS.includes(tags.Result) ? tags.Result : "*"].filter(Boolean).join(" ");
+  const copyKey = c => fingerprint(JSON.stringify([
+    Object.entries(c.tags).filter(([k]) => !NOT_COMPARED.includes(k)).sort((a, b) => (a[0] < b[0] ? -1 : 1)),
+    c.sans, c.notes, GameLines.canonical(c.kids),
+  ]));
+
+  /** The saved game as it goes into a backup; null when there is no such game. */
+  async function snapshot(id) {
+    const text = await store.read(id).catch(() => null);
+    if (text === null || text === undefined) return null;
+    const copy = readCopy(text);
+    if (copy.damaged) return { id, damaged: true, label: copy.label };
+    copy.kids = GameLines.merge(copy.sans, copy.kids, linesFor(id, copy.sans));
+    const date = (copy.tags.Date || "").replace(/\./g, "-");
+    return {
+      id, damaged: false, label: copy.label, key: copyKey(copy),
+      name: `${copy.label} ${/^\d/.test(date) ? date : ""}`.replace(/[\\/:*?"<>|\x00-\x1f]+/g, " ").trim() + ".pgn",
+      text: `${writeTags({ ...copy.tags, ChessNowId: id })}\n\n${withResult(GameLines.toMovetext(copy.sans, copy.kids, copy.notes), copy.tags)}\n`,
+    };
+  }
+
+  /** Read a backup file. */
+  function readBackup(text) {
+    const copy = readCopy(text);
+    if (copy.damaged) return copy;
+    const { ChessNowId: taggedId, ...tags } = copy.tags;
+    const local = `${writeTags(tags)}\n\n${withResult(GameLines.toMovetext(copy.sans, [], copy.notes), tags)}\n`;
+    if (fromPgn("", local).damaged) return { damaged: true, label: copy.label };
+    return {
+      damaged: false, label: copy.label, key: copyKey(copy), taggedId, local,
+      lines: GameLines.isEmpty(copy.kids) ? null : GameLines.toMovetext(copy.sans, copy.kids),
+    };
+  }
+
+  /** Run after any save in progress, without letting a failure block later saves. */
+  function queued(work) {
+    const done = saving.then(work);
+    saving = done.catch(() => {});
+    return done;
+  }
+
+  /** Close every open copy of a game, so a later move can't save the old version again. */
+  function forget(id) {
+    if (readLastReview()?.game.club_id === id) localStorage.removeItem(LAST_REVIEW_KEY);
+    if (state.currentGame?.club_id === id) {
+      state.currentGame = state.result = null;
+      sessionStorage.removeItem(ACTIVE_REVIEW_KEY);
+    }
+    if (game?.id === id) game = null;
+  }
+
+  /**
+   * Save a backup over game `id`, but only if the game here still has the key we
+   * compared (null: no such game). Returns false, changing nothing, if it doesn't.
+   */
+  const restoreCopy = (id, backup, expectedKey) => queued(async () => {
+    const now = await snapshot(id);
+    if ((now ? now.key : null) !== expectedKey) return false;
+    const oldLines = localStorage.getItem(LINES_PREFIX + id);
+    const putLines = text => (text === null ? localStorage.removeItem(LINES_PREFIX + id) : localStorage.setItem(LINES_PREFIX + id, text));
+    try {
+      putLines(backup.lines);
+      await store.write(id, backup.local);
+    } catch (err) {
+      putLines(oldLines);
+      throw err;
+    }
+    forget(id);
+    setDeleted(id, false);
+    return true;
+  });
+
+  /** Copy a game, its lines and its reviews to a new ID. The original stays. */
+  const copyGame = (id, newId) => queued(async () => {
+    const text = await store.read(id);
+    const lines = GameLines.toMovetext(fromPgn(id, text).sans, linesFor(id, fromPgn(id, text).sans));
+    localStorage.setItem(LINES_PREFIX + newId, lines);
+    try {
+      await store.write(newId, text);
+    } catch (err) {
+      localStorage.removeItem(LINES_PREFIX + newId);
+      throw err;
+    }
+    const start = ReviewMath.REVIEW_CACHE_PREFIX;
+    try {
+      reviewKeys(reviewPrefix(id)).forEach(k => {
+        const rest = k.slice((start + reviewPrefix(id)).length);
+        const review = JSON.parse(localStorage.getItem(k));
+        if (review.game_id) review.game_id = review.game_id.replace(reviewPrefix(id), reviewPrefix(newId));
+        localStorage.setItem(start + reviewPrefix(newId) + rest, JSON.stringify(review));
+      });
+    } catch (_) { /* out of space: a review can be run again */ }
+    if (localStorage.getItem(OPEN_KEY) === id) localStorage.setItem(OPEN_KEY, newId);
+  });
+
+  /** Remove a game from this device with everything kept beside it. */
+  async function dropGame(id) {
+    await store.remove(id);
+    reviewKeys(reviewPrefix(id)).forEach(k => localStorage.removeItem(k));
+    localStorage.removeItem(LINES_PREFIX + id);
+    if (localStorage.getItem(OPEN_KEY) === id) localStorage.removeItem(OPEN_KEY);
+    forget(id);
+  }
+
+  const backup = {
+    ids: () => saving.then(() => store.ids()),
+    snapshot, readBackup, deletedIds, copyGame,
+    restore: restoreCopy,
+    drop: id => queued(() => dropGame(id)),
+  };
+
   // ── Recording ───────────────────────────────────────
   let game = null;      // the open game
   let ply = 0;          // moves shown on the board; < sans.length while looking back
@@ -505,6 +708,10 @@ window.ClubGames = (() => {
   async function showList() {
     showView("view-my-games");
     window.scrollTo(0, 0);
+    await refreshList();
+  }
+
+  async function refreshList() {
     await saving;
     $("my-games-where").textContent = files() && onAndroid()
       ? "Saved only on this phone, inside ChessNow. Uninstalling the app deletes them, so export the games you want to keep."
@@ -515,6 +722,7 @@ window.ClubGames = (() => {
       list = await Promise.all(ids.map(async id => fromPgn(id, await store.read(id).catch(() => null), { check: false })));
       list.sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
       renderList();
+      window.DriveBackup?.show();
     } catch (err) {
       console.error("Reading saved games failed", err);
       $("my-games-list").innerHTML = `<p class="inline-error">Your saved games couldn't be read. Close the app and try again.</p>`;
@@ -559,9 +767,11 @@ window.ClubGames = (() => {
 
   async function remove(id) {
     const g = list.find(x => x.id === id);
-    if (!g || !window.confirm(`Delete ${g.white} vs ${g.black}? This can't be undone.`)) return;
+    if (!g || !window.confirm(
+      `Delete ${g.white} vs ${g.black}? This can't be undone.${window.DriveBackup?.hasCopy(id) ? " Its copy in Google Drive stays." : ""}`
+    )) return;
     try {
-      await store.remove(id);
+      await queued(() => dropGame(id));
     } catch (err) {
       console.error("Deleting the game failed", err);
       window.alert("That game couldn't be deleted.");
@@ -579,8 +789,11 @@ window.ClubGames = (() => {
     if (state.interruptedGame?.club_id === id) state.interruptedGame = null;
     if (localStorage.getItem(OPEN_KEY) === id) localStorage.removeItem(OPEN_KEY);
     if (game?.id === id) game = null;
+
+    setDeleted(id, true); // so a restore from Drive asks before bringing it back
     list = list.filter(x => x.id !== id);
     renderList();
+    window.DriveBackup?.show();
   }
 
   const fileName = g => `${g.white} vs ${g.black} ${g.date}`.replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-") + ".pgn";
@@ -690,5 +903,8 @@ window.ClubGames = (() => {
 
   const count = async () => (await store.ids()).length;
 
-  return { init, store, open, newGame, count, showRecord, showList, turnAnalysisOff, importPgn, importAndReview, saveReviewed, toPgn, fromPgn };
+  return {
+    init, store, open, newGame, count, showRecord, showList, refreshList, turnAnalysisOff, toPgn, fromPgn,
+    importPgn, importAndReview, saveReviewed, keepLines, addLines, backup,
+  };
 })();

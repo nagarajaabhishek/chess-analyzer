@@ -2,10 +2,11 @@ import Capacitor
 import UIKit
 import WidgetKit
 
-/// Capacitor's view controller plus the app's own plugin (used by Main.storyboard).
+/// Capacitor's view controller plus the app's own plugins (used by Main.storyboard).
 class BridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(ChessNowWidgetsPlugin())
+        bridge?.registerPluginInstance(GoogleAuthPlugin())
     }
 }
 

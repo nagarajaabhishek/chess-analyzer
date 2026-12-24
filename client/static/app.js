@@ -146,6 +146,7 @@ function persistActiveReview() {
   }
   // Always mirror variations into the durable review cache when possible
   persistReviewCache();
+  ClubGames.keepLines(state.currentGame, state.result);
   if (state.result) {
     try {
       const { game, username, analysisMode } = payload;
@@ -1147,6 +1148,7 @@ function cancelRunningAnalysis() {
 
 function renderAnalysis(result) {
   state.result = result;
+  ClubGames.addLines(state.currentGame, result);
 
   $("analysis-loading").classList.add("hidden");
   $("analysis-result").classList.remove("hidden");
@@ -1849,8 +1851,9 @@ function addEngineLineAsVariation(line) {
     return;
   }
 
-  // At end of the active line → extend it in order (flat continuation)
-  if (!onStart && atEnd) {
+  // At the end of a side line → extend it in order. After the game's own last move it
+  // becomes a side line instead: explored moves never join the moves that were played.
+  if (!onStart && atEnd && state.currentVariationPath?.length) {
     for (const m of varMoves) activeMoves.push(m);
     $("btn-main-line")?.classList.toggle(
       "hidden",
