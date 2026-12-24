@@ -14,7 +14,8 @@ import xml.etree.ElementTree as ET
 _TMP = tempfile.mkdtemp(prefix="chessnow-tests-")
 for _name in ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_PHONE_NUMBER",
               "GEMINI_API_KEY", "ADMIN_TOKEN", "BASE_URL",
-              "FLASK_ENV", "ENV", "TWILIO_USE_LOCAL_WHISPER"):
+              "FLASK_ENV", "ENV", "TWILIO_USE_LOCAL_WHISPER",
+              "FEEDBACK_EMAIL", "RESEND_API_KEY"):
     os.environ[_name] = ""
 os.environ["ALLOW_MOCK_AUTH"] = "true"
 os.environ["ALLOW_UNSIGNED_TWILIO"] = "true"  # the fake phone does not sign its requests

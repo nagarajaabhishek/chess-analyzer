@@ -1,0 +1,664 @@
+/* ═══════════════════════════════════════════════════════
+   ChessNow — Club games
+   Record over-the-board games with the engine off or import them as PGN, keep them on this device,
+   and open the normal review only when analysis is switched on.
+   Loaded before app.js; uses its helpers ($, escapeHtml, showView…) at call time.
+═══════════════════════════════════════════════════════ */
+
+"use strict";
+
+window.ClubGames = (() => {
+  const RESULTS = ["*", "1-0", "0-1", "1/2-1/2"];
+  const WEB_PREFIX = "chessnow_club_";
+  const OPEN_KEY = "chessnow_open_club_game"; // reopened after a refresh
+  const FOLDER = "games";
+
+  // ── Storage ─────────────────────────────────────────
+  // One PGN file per game: in the app's Documents folder on iPhone (visible in the
+  // Files app), in localStorage in a browser.
+  const nativePlugin = name =>
+    window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.[name] : null;
+  const files = () => nativePlugin("Filesystem");
+  const fileOptions = id => ({ path: `${FOLDER}/${id}.pgn`, directory: "DOCUMENTS" });
+
+  const store = {
+    async write(id, text) {
+      if (files()) {
+        await files().writeFile({ ...fileOptions(id), data: text, encoding: "utf8", recursive: true });
+      } else {
+        localStorage.setItem(WEB_PREFIX + id, text);
+      }
+    },
+    async read(id) {
+      if (files()) return (await files().readFile({ ...fileOptions(id), encoding: "utf8" })).data;
+      return localStorage.getItem(WEB_PREFIX + id);
+    },
+    async remove(id) {
+      if (files()) await files().deleteFile(fileOptions(id));
+      else localStorage.removeItem(WEB_PREFIX + id);
+    },
+    async ids() {
+      if (!files()) {
+        return Object.keys(localStorage)
+          .filter(k => k.startsWith(WEB_PREFIX)).map(k => k.slice(WEB_PREFIX.length));
+      }
+      await files().mkdir({ path: FOLDER, directory: "DOCUMENTS", recursive: true }).catch(() => {}); // already there
+      const { files: found } = await files().readdir({ path: FOLDER, directory: "DOCUMENTS" });
+      return found.map(f => f.name || f).filter(n => n.endsWith(".pgn")).map(n => n.slice(0, -4));
+    },
+  };
+
+  // ── PGN <-> game ────────────────────────────────────
+  // PGN tags are one line in double quotes; swap what would break them for look-alikes
+  const cleanTag = s => String(s || "").replace(/\\?"/g, "'").replace(/\[/g, "(").replace(/\]/g, ")")
+    .replace(/[\\\s]+/g, " ").trim();
+  // Tags kept in their own fields; anything else in an imported game is carried along
+  const OWN_TAGS = ["Event", "Date", "White", "Black", "Result", "Description", "ChessNowAnalysis", "ChessNowBoard"];
+  const today = () => {
+    const d = new Date();
+    return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+  };
+
+  function toPgn(game, { internal = false } = {}) {
+    const tags = {
+      Event: cleanTag(game.event) || "?",
+      Site: cleanTag(game.extra?.Site) || "?",
+      Date: (game.date || "????-??-??").replace(/-/g, "."),
+      Round: cleanTag(game.extra?.Round) || "?",
+      White: cleanTag(game.white) || "White",
+      Black: cleanTag(game.black) || "Black",
+      Result: game.result,
+    };
+    if (game.description) tags.Description = cleanTag(game.description);
+    Object.entries(game.extra || {}).forEach(([k, v]) => { tags[k] = tags[k] || cleanTag(v); });
+    if (internal) {
+      tags.ChessNowAnalysis = game.analysis ? "on" : "off";
+      tags.ChessNowBoard = game.board;
+    }
+    let moves = game.body; // as imported, with its clock times and comments
+    if (!moves || game.bodySans !== game.sans.join(" ")) {
+      const chess = new Chess();
+      game.sans.forEach(san => chess.move(san));
+      moves = chess.pgn();
+    }
+    const head = Object.entries(tags).map(([k, v]) => `[${k} "${v}"]`).join("\n");
+    return `${head}\n\n${[moves, game.result].filter(Boolean).join(" ")}\n`;
+  }
+
+  /** Moves of a PGN body without checking them: fast enough for a long list. */
+  function readSans(body) {
+    let moves = body.replace(/\{[^}]*\}/g, " ").replace(/;.*$/gm, " ");
+    for (let before = ""; before !== moves;) { before = moves; moves = moves.replace(/\([^()]*\)/g, " "); }
+    return moves.replace(/\$\d+|\d+\.+/g, " ").split(/\s+/).filter(m => /^[a-hKQRBNO]/.test(m));
+  }
+
+  /** `check: false` trusts moves that were checked when the game was saved. */
+  function fromPgn(id, text, { check = true } = {}) {
+    const tags = {};
+    const body = String(text || "").replace(/^\s*\[(\w+)\s+"(.*)"\]\s*$/gm, (_, k, v) => { tags[k] = v; return ""; }).trim();
+    const known = v => (v && !/^\?/.test(v) ? v : "");
+    const chess = new Chess();
+    const hasMoves = /\d+\./.test(body);
+    const damaged = !text || (check && hasMoves && !chess.load_pgn(body));
+    const sans = check ? chess.history() : readSans(body);
+    const extra = { ...tags };
+    OWN_TAGS.forEach(k => delete extra[k]);
+    return {
+      id,
+      extra,
+      body: body.replace(/\s*(1-0|0-1|1\/2-1\/2|\*)$/, ""),
+      damaged,
+      white: tags.White || "White",
+      black: tags.Black || "Black",
+      event: known(tags.Event),
+      description: tags.Description || "",
+      date: known(tags.Date).replace(/\./g, "-"),
+      result: RESULTS.includes(tags.Result) ? tags.Result : "*",
+      analysis: tags.ChessNowAnalysis === "on",
+      board: tags.ChessNowBoard === "black" ? "black" : "white",
+      sans,
+      bodySans: sans.join(" "), // `body` is only good while the moves are unchanged
+    };
+  }
+
+  /** Split a PGN file into games: tags after moves start the next one. */
+  function splitPgn(text) {
+    const games = [];
+    let lines = [];
+    let inMoves = false;
+    String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/).forEach(line => {
+      const isTag = /^\s*\[\w+\s+"/.test(line);
+      if (isTag && inMoves) { games.push(lines.join("\n")); lines = []; inMoves = false; }
+      if (!isTag && line.trim()) inMoves = true;
+      lines.push(line);
+    });
+    if (inMoves) games.push(lines.join("\n"));
+    return games;
+  }
+
+  const sameGame = g => [g.white, g.black, g.date, g.sans.join(" ").replace(/[+#!?]/g, "")].join("|");
+
+  /**
+   * Add every game in a PGN to My games, skipping ones already there.
+   * Returns { ids, added, duplicates, unreadable, full }; `ids` covers added and duplicates.
+   */
+  async function importPgn(text, { analysis = false, board: side, onProgress } = {}) {
+    await saving;
+    const known = new Map();
+    for (const id of await store.ids()) {
+      const saved = fromPgn(id, await store.read(id).catch(() => null), { check: false });
+      if (!saved.damaged) known.set(sameGame(saved), id);
+    }
+    const out = { ids: [], added: 0, duplicates: 0, unreadable: 0, full: false };
+    const parts = splitPgn(text);
+    const stamp = `${today()}-${Date.now().toString(36)}`;
+    const me = (state.username || localStorage.getItem(LAST_USERNAME_KEY) || "").toLowerCase();
+    for (let i = 0; i < parts.length; i++) {
+      if (i % 10 === 0) {
+        onProgress?.(i, parts.length);
+        await new Promise(r => setTimeout(r)); // let the screen update
+      }
+      const g = fromPgn(`${stamp}-${i}`, parts[i]);
+      // Games from a set-up position can't be replayed from move one
+      if (g.damaged || !g.sans.length || g.extra.FEN) { out.unreadable++; continue; }
+      const key = sameGame(g);
+      if (known.has(key)) { out.duplicates++; out.ids.push(known.get(key)); continue; }
+      g.analysis = analysis;
+      g.board = side || (me && g.black.toLowerCase() === me ? "black" : "white");
+      try {
+        await store.write(g.id, toPgn(g, { internal: true }));
+      } catch (err) {
+        console.error("Saving an imported game failed", err);
+        out.full = true;
+        break;
+      }
+      known.set(key, g.id);
+      out.ids.push(g.id);
+      out.added++;
+    }
+    return out;
+  }
+
+  // ── Recording ───────────────────────────────────────
+  let game = null;      // the open game
+  let ply = 0;          // moves shown on the board; < sans.length while looking back
+  let chess = null;     // position at `ply`
+  let board = null;
+  let selected = null;
+  let ignoreTap = null; // { square, until } — the click that follows a same-square drag
+  let saving = Promise.resolve();
+  let list = [];
+
+  function save() {
+    const { id } = game;
+    const text = toPgn(game, { internal: true });
+    // One at a time, so an older write can never land on top of a newer one
+    saving = saving.then(() => store.write(id, text)).then(
+      () => showSaveState("Saved on this device"),
+      err => {
+        console.error("Saving the game failed", err);
+        showSaveState("Not saved. Export this game now so you don't lose it.", true);
+      }
+    );
+    return saving;
+  }
+
+  function showSaveState(text, failed = false) {
+    const el = $("rec-save-state");
+    el.textContent = text;
+    el.classList.toggle("is-error", failed);
+  }
+
+  const atEnd = () => ply === game.sans.length;
+
+  function goTo(n) {
+    ply = Math.max(0, Math.min(n, game.sans.length));
+    chess = new Chess();
+    for (let i = 0; i < ply; i++) chess.move(game.sans[i]);
+    selected = null;
+    render();
+  }
+
+  function afterMove() {
+    const history = chess.history();
+    game.sans = history;
+    ply = history.length;
+    if (chess.in_checkmate()) game.result = chess.turn() === "w" ? "0-1" : "1-0";
+    else if (chess.in_stalemate() || chess.insufficient_material()) game.result = "1/2-1/2";
+    save();
+    render();
+  }
+
+  /** Play from→to; false when illegal. A promotion waits for the piece picker. */
+  function play(from, to) {
+    if (!atEnd() || !chess.moves({ square: from, verbose: true }).some(m => m.to === to)) return false;
+    selected = null;
+    if (isPromotionMove(chess, from, to)) {
+      const fen = chess.fen();
+      askPromotion(chess.turn()).then(piece => {
+        if (!piece || chess.fen() !== fen) { render(); return; }
+        chess.move({ from, to, promotion: piece });
+        afterMove();
+      });
+      return false; // the pawn waits on its square until a piece is chosen
+    }
+    return !!chess.move({ from, to });
+  }
+
+  const ownPiece = square => atEnd() && chess.get(square)?.color === chess.turn();
+
+  function tapSquare(square) {
+    const ignore = ignoreTap;
+    ignoreTap = null;
+    if (ignore && ignore.square === square && Date.now() < ignore.until) return;
+    const from = selected;
+    if (from && from !== square && play(from, square)) { afterMove(); return; }
+    selected = from !== square && ownPiece(square) ? square : null;
+    markSquares();
+  }
+
+  function markSquares() {
+    const root = $("record-board");
+    root.querySelectorAll(".legal-move, .legal-capture, .legal-origin, .rec-last")
+      .forEach(el => el.classList.remove("legal-move", "legal-capture", "legal-origin", "rec-last"));
+    const sq = s => root.querySelector(`.square-${s}`);
+    const last = chess.history({ verbose: true }).pop();
+    if (last) [last.from, last.to].forEach(s => sq(s)?.classList.add("rec-last"));
+    if (!selected) return;
+    sq(selected)?.classList.add("legal-origin");
+    chess.moves({ square: selected, verbose: true })
+      .forEach(m => sq(m.to)?.classList.add(m.captured ? "legal-capture" : "legal-move"));
+  }
+
+  function buildBoard() {
+    if (board) board.destroy();
+    const el = $("record-board");
+    board = Chessboard("record-board", {
+      position: chess.fen(),
+      orientation: game.board,
+      pieceTheme: p => `/pieces/${p}.svg`,
+      draggable: true,
+      onDragStart: source => {
+        if (!ownPiece(source)) return false;
+        selected = source;
+        markSquares();
+        return true;
+      },
+      onDrop: (source, target) => {
+        if (source !== target && play(source, target)) return undefined;
+        if (source === target) ignoreTap = { square: source, until: Date.now() + 350 };
+        return "snapback";
+      },
+      onSnapEnd: () => { if (chess.history().length !== game.sans.length) afterMove(); },
+    });
+    bindTouchDragging(el, tapSquare);
+    if (!el.dataset.tapBound) {
+      el.dataset.tapBound = "1";
+      el.addEventListener("click", e => {
+        const square = squareFromBoardEventTarget(e.target);
+        if (square) tapSquare(square);
+      });
+    }
+  }
+
+  function statusText() {
+    if (!atEnd()) return `Looking back at move ${Math.ceil(ply / 2)}. Go to the last move to keep recording.`;
+    if (chess.in_checkmate()) return "Checkmate";
+    if (chess.in_draw()) return "Draw";
+    if (game.result !== "*") return `Result: ${game.result}`;
+    return `Move ${Math.floor(ply / 2) + 1}, ${chess.turn() === "w" ? "White" : "Black"} to play`;
+  }
+
+  function render() {
+    board.position(chess.fen(), false);
+    markSquares();
+    $("rec-title").textContent = `${game.white} vs ${game.black}`;
+    $("rec-sub").textContent = [game.event, game.date, game.description].filter(Boolean).join(" · ");
+    $("rec-status").textContent = statusText();
+    $("rec-result").value = game.result;
+    $("rec-analysis").checked = game.analysis;
+    $("rec-analysis").disabled = !game.sans.length;
+
+    const moves = $("rec-moves");
+    moves.innerHTML = game.sans.length ? game.sans.map((san, i) =>
+      (i % 2 ? "" : `<span class="rec-num">${i / 2 + 1}.</span>`) +
+      `<button type="button" class="rec-move${i + 1 === ply ? " active" : ""}" data-ply="${i + 1}">${escapeHtml(san)}</button>`
+    ).join("") : `<span class="rec-empty">Play the first move on the board.</span>`;
+    // Scroll the list only — scrollIntoView() would drag the page along
+    const active = moves.querySelector(".active");
+    if (active) moves.scrollTop = active.offsetTop - moves.clientHeight / 2;
+
+    $("rec-first").disabled = $("rec-prev").disabled = ply === 0;
+    $("rec-next").disabled = $("rec-last").disabled = atEnd();
+    $("rec-undo").disabled = !game.sans.length;
+    $("rec-undo").textContent = atEnd() ? "Undo" : "Undo to here";
+  }
+
+  function undo() {
+    if (atEnd()) chess.undo();
+    else if (!window.confirm(`Delete every move after move ${Math.ceil(ply / 2)}?`)) return;
+    game.result = "*";
+    game.sans = chess.history();
+    ply = game.sans.length;
+    selected = null;
+    save();
+    render();
+  }
+
+  // ── Analysis on / off ───────────────────────────────
+  function hash(text) {
+    let h = 5381;
+    for (const c of text) h = (h * 33 + c.charCodeAt(0)) >>> 0;
+    return h.toString(36);
+  }
+  const reviewPrefix = id => `club_${id}_`;
+
+  // The moves are part of the id: a corrected game must not reopen its old review
+  const reviewId = g => reviewPrefix(g.id) + hash(g.sans.join(" "));
+
+  function openReview() {
+    const pgn = toPgn(game);
+    const reviewed = gameFromPgn(pgn);
+    reviewed.id = reviewed.url = reviewId(game);
+    reviewed.club_id = game.id;
+    const { ECOUrl, Opening } = game.extra || {};
+    if (!ECOUrl && !Opening) reviewed.opening = game.event || "Club game";
+    reviewed.player_color = game.board === "black" ? "Black" : "White";
+    state.games = state.games || [];
+    startAnalysis(reviewed);
+  }
+
+  /** Keep the game under review in My games, along with its finished review and variations. */
+  async function saveReviewed(reviewed) {
+    const { ids, added, full } = await importPgn(reviewed.pgn, {
+      analysis: true, board: reviewed.player_color === "Black" ? "black" : "white",
+    });
+    if (full) return "There's no storage space left on this device.";
+    if (!ids.length) return "This game can't be saved.";
+    if (!added) return "Already in My games";
+    const saved = fromPgn(ids[0], await store.read(ids[0]));
+    const from = `${ReviewMath.REVIEW_CACHE_PREFIX}${reviewed.url || reviewed.id}_`;
+    const to = `${ReviewMath.REVIEW_CACHE_PREFIX}${reviewId(saved)}_`;
+    try {
+      Object.keys(localStorage).filter(k => k.startsWith(from))
+        .forEach(k => localStorage.setItem(to + k.slice(from.length),
+          JSON.stringify({ ...JSON.parse(localStorage.getItem(k)), game_id: reviewId(saved) })));
+    } catch (_) { /* out of space: the game is saved and can be analysed again */ }
+    return "Saved to My games";
+  }
+
+  /** Home screen PGN: keep it in My games, then review it (or list them, if several). */
+  async function importAndReview(text) {
+    const { ids } = await importPgn(text, { analysis: true });
+    if (!ids.length) return false;
+    if (ids.length > 1) { window.location.hash = "my-games"; return true; }
+    game = fromPgn(ids[0], await store.read(ids[0]));
+    localStorage.setItem(OPEN_KEY, game.id);
+    await setAnalysis(true);
+    return true;
+  }
+
+  async function setAnalysis(on) {
+    game.analysis = on;
+    await save();
+    if (on) openReview();
+  }
+
+  /** From the review back to the plain scoresheet. */
+  async function turnAnalysisOff(id) {
+    if (game?.id !== id) {
+      const text = await store.read(id).catch(() => null);
+      if (!text) { window.location.hash = "my-games"; return; } // deleted meanwhile
+      game = fromPgn(id, text);
+    }
+    game.analysis = false;
+    await save();
+    localStorage.setItem(OPEN_KEY, id);
+    window.location.hash = "record";
+  }
+
+  // ── Details form ────────────────────────────────────
+  let editing = false;
+
+  function showForm(edit) {
+    editing = edit;
+    $("rec-form-title").textContent = edit ? "Game details" : "New game";
+    $("rec-form-submit").textContent = edit ? "Save details" : "Start game";
+    $("rec-white").value = edit ? game.white : "";
+    $("rec-black").value = edit ? game.black : "";
+    $("rec-event").value = edit ? game.event : "";
+    $("rec-date").value = edit ? game.date : today();
+    $("rec-description").value = edit ? game.description : "";
+    $("rec-form").classList.remove("hidden");
+    $("rec-game").classList.add("hidden");
+  }
+
+  function submitForm() {
+    if (!editing) {
+      game = {
+        id: `${today()}-${Date.now().toString(36)}`,
+        result: "*", analysis: false, board: "white", sans: [],
+      };
+    }
+    game.white = cleanTag($("rec-white").value) || "White";
+    game.black = cleanTag($("rec-black").value) || "Black";
+    game.event = cleanTag($("rec-event").value);
+    game.date = $("rec-date").value;
+    game.description = cleanTag($("rec-description").value);
+    localStorage.setItem(OPEN_KEY, game.id);
+    save();
+    showGame();
+  }
+
+  function showGame() {
+    $("rec-form").classList.add("hidden");
+    $("rec-game").classList.remove("hidden"); // must be visible before the board measures itself
+    chess = new Chess();
+    buildBoard();
+    goTo(game.sans.length);
+  }
+
+  // ── Screens ─────────────────────────────────────────
+  function newGame() {
+    game = null;
+    localStorage.removeItem(OPEN_KEY);
+    if (window.location.hash === "#record") showRecord();
+    else window.location.hash = "record";
+  }
+
+  async function showRecord() {
+    showView("view-record");
+    window.scrollTo(0, 0);
+    const id = localStorage.getItem(OPEN_KEY);
+    if (id && game?.id !== id) {
+      const text = await store.read(id).catch(() => null);
+      game = text ? fromPgn(id, text) : null;
+    }
+    if (window.location.hash !== "#record") return; // moved on while loading
+    if (id && game && !game.damaged) showGame();
+    else showForm(false);
+  }
+
+  async function open(id) {
+    await saving;
+    const opened = fromPgn(id, await store.read(id));
+    if (opened.damaged) {
+      window.alert("This game's file can't be read. It may have been changed outside ChessNow.");
+      return;
+    }
+    game = opened;
+    localStorage.setItem(OPEN_KEY, id);
+    if (game.analysis && game.sans.length) openReview();
+    else window.location.hash = "record";
+  }
+
+  async function showList() {
+    showView("view-my-games");
+    window.scrollTo(0, 0);
+    await saving;
+    $("my-games-where").textContent = files()
+      ? "Saved on this iPhone. Also in the Files app under On My iPhone, ChessNow, games."
+      : "Saved in this browser on this device. Clearing site data deletes them.";
+    try {
+      const ids = await store.ids();
+      list = await Promise.all(ids.map(async id => fromPgn(id, await store.read(id).catch(() => null), { check: false })));
+      list.sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+      renderList();
+    } catch (err) {
+      console.error("Reading saved games failed", err);
+      $("my-games-list").innerHTML = `<p class="inline-error">Your saved games couldn't be read. Close the app and try again.</p>`;
+    }
+  }
+
+  function renderList() {
+    const query = $("my-games-search").value.trim().toLowerCase();
+    const shown = list.filter(g => `${g.white} ${g.black} ${g.event} ${g.date} ${g.description}`.toLowerCase().includes(query));
+    $("my-games-export").disabled = !list.some(g => !g.damaged);
+    $("my-games-list").innerHTML = shown.map(g => {
+      const moves = Math.ceil(g.sans.length / 2);
+      const info = g.damaged ? "This file can't be read" : [
+        g.date, g.result === "*" ? "Unfinished" : g.result,
+        `${moves} ${moves === 1 ? "move" : "moves"}`, g.event,
+      ].filter(Boolean).join(" · ");
+      const id = escapeHtml(g.id);
+      const names = escapeHtml(`${g.white} vs ${g.black}`);
+      return `<div class="my-game">
+        <button type="button" class="my-game-open" data-open="${id}" ${g.damaged ? "disabled" : ""}>
+          <strong>${names}</strong><span>${escapeHtml(info)}</span>
+          ${g.description ? `<span>${escapeHtml(g.description)}</span>` : ""}
+        </button>
+        <button type="button" class="btn-ghost btn-small" data-delete="${id}" aria-label="Delete ${names}">Delete</button>
+      </div>`;
+    }).join("") || `<p class="rec-empty">${list.length ? "No games match your search." : "No saved games yet."}</p>`;
+  }
+
+  async function remove(id) {
+    const g = list.find(x => x.id === id);
+    if (!g || !window.confirm(`Delete ${g.white} vs ${g.black}? This can't be undone.`)) return;
+    try {
+      await store.remove(id);
+    } catch (err) {
+      console.error("Deleting the game failed", err);
+      window.alert("That game couldn't be deleted.");
+      return;
+    }
+    // Its cached reviews go with it
+    Object.keys(localStorage)
+      .filter(k => k.startsWith(ReviewMath.REVIEW_CACHE_PREFIX + reviewPrefix(id)))
+      .forEach(k => localStorage.removeItem(k));
+    if (readLastReview()?.game.club_id === id) localStorage.removeItem(LAST_REVIEW_KEY);
+    if (state.currentGame?.club_id === id) {
+      state.currentGame = state.result = null;
+      sessionStorage.removeItem(ACTIVE_REVIEW_KEY);
+    }
+    if (localStorage.getItem(OPEN_KEY) === id) localStorage.removeItem(OPEN_KEY);
+    if (game?.id === id) game = null;
+    list = list.filter(x => x.id !== id);
+    renderList();
+  }
+
+  const fileName = g => `${g.white} vs ${g.black} ${g.date}`.replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-") + ".pgn";
+
+  // ── Import sheet ────────────────────────────────────
+  let importing = false;
+
+  async function runImport(readText) {
+    if (importing) return;
+    importing = true;
+    const say = t => { $("import-status").textContent = t; };
+    const buttons = $("import-sheet").querySelectorAll("button");
+    buttons.forEach(b => { b.disabled = true; });
+    try {
+      const r = await importPgn(await readText(), {
+        onProgress: (done, all) => say(all > 10 ? `Importing ${done} of ${all}…` : "Importing…"),
+      });
+      const games = n => `${n} ${n === 1 ? "game" : "games"}`;
+      say([
+        r.added || r.duplicates || r.unreadable ? `${games(r.added)} added.` : "No games found. Check that this is a PGN.",
+        r.duplicates && `${games(r.duplicates)} already saved.`,
+        r.unreadable && `${games(r.unreadable)} couldn't be read.`,
+        r.full && "The rest didn't fit: there's no storage space left.",
+      ].filter(Boolean).join(" "));
+      if (r.added) $("import-text").value = "";
+      await showList();
+    } catch (err) {
+      console.error("Import failed", err);
+      say("That couldn't be imported. Try the file again, or paste the PGN.");
+    } finally {
+      importing = false;
+      buttons.forEach(b => { b.disabled = false; });
+    }
+  }
+
+  function initImport() {
+    const close = () => { if (!importing) $("import-sheet").classList.add("hidden"); };
+    $("my-games-import").addEventListener("click", () => {
+      $("import-status").textContent = "";
+      $("import-sheet").classList.remove("hidden");
+    });
+    $("import-close").addEventListener("click", close);
+    $("import-sheet").addEventListener("click", e => { if (e.target === e.currentTarget) close(); });
+    document.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+    $("import-choose").addEventListener("click", () => $("import-file").click());
+    $("import-file").addEventListener("change", async e => {
+      const chosen = [...e.target.files];
+      if (chosen.length) {
+        await runImport(async () => (await Promise.all(chosen.map(f => f.text()))).join("\n\n"));
+      }
+      e.target.value = "";
+    });
+    $("import-paste").addEventListener("click", () => runImport(async () => $("import-text").value));
+  }
+
+  function init() {
+    initImport();
+    $("btn-home-record").addEventListener("click", newGame);
+    $("my-games-new").addEventListener("click", newGame);
+    $("my-games-search").addEventListener("input", renderList);
+    $("my-games-export").addEventListener("click", () => sharePgnFile(
+      list.filter(g => !g.damaged).map(g => toPgn(g)).join("\n"), `ChessNow-games-${today()}.pgn`
+    ));
+    $("my-games-list").addEventListener("click", e => {
+      const btn = e.target.closest("button");
+      if (btn?.dataset.open) open(btn.dataset.open);
+      else if (btn?.dataset.delete) remove(btn.dataset.delete);
+    });
+
+    $("rec-form").addEventListener("submit", e => { e.preventDefault(); submitForm(); });
+    $("rec-form-cancel").addEventListener("click", () => {
+      if (editing) showGame();
+      else window.location.hash = "my-games";
+    });
+    $("rec-back").addEventListener("click", () => { window.location.hash = "my-games"; });
+    $("rec-edit").addEventListener("click", () => showForm(true));
+    $("rec-moves").addEventListener("click", e => {
+      const btn = e.target.closest("[data-ply]");
+      if (btn) goTo(Number(btn.dataset.ply));
+    });
+    $("rec-first").addEventListener("click", () => goTo(0));
+    $("rec-prev").addEventListener("click", () => goTo(ply - 1));
+    $("rec-next").addEventListener("click", () => goTo(ply + 1));
+    $("rec-last").addEventListener("click", () => goTo(game.sans.length));
+    $("rec-undo").addEventListener("click", undo);
+    $("rec-flip").addEventListener("click", () => {
+      game.board = game.board === "white" ? "black" : "white";
+      board.orientation(game.board);
+      save();
+      render();
+    });
+    $("rec-result").addEventListener("change", e => { game.result = e.target.value; save(); render(); });
+    $("rec-analysis").addEventListener("change", e => setAnalysis(e.target.checked));
+    $("rec-share").addEventListener("click", () =>
+      openShareSheet({ pgn: toPgn(game), fen: chess.fen(), filename: fileName(game) }));
+    window.addEventListener("resize", () => {
+      if (board && window.location.hash === "#record" && !$("rec-game").classList.contains("hidden")) {
+        board.resize();
+        markSquares();
+      }
+    });
+  }
+
+  const count = async () => (await store.ids()).length;
+
+  return { init, count, showRecord, showList, turnAnalysisOff, importPgn, importAndReview, saveReviewed, toPgn, fromPgn };
+})();

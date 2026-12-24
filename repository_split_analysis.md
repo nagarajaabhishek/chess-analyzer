@@ -1,22 +1,22 @@
-# Repository Split Analysis: ChessLens vs. Voice Chessbot
+# Repository Split Analysis: ChessNow Analyzer vs. ChessNow Voice
 
-This document analyzes the technical and product requirements of the **ChessLens local analyzer** and the **Voicebot telephony service** to evaluate whether they should be split into separate repositories, and provides a proposed architectural roadmap for the split.
+This document analyzes the technical and product requirements of the **ChessNow Analyzer** and the **Voicebot telephony service** to evaluate whether they should be split into separate repositories, and provides a proposed architectural roadmap for the split.
 
 ---
 
 ## 📋 Executive Summary
 **Recommendation: Yes, split the repository.**
 The current project functions as a hybrid codebase containing:
-1. A client-side, local-first web/mobile chess analyzer (**ChessLens**).
-2. A cloud-dependent telephony/voice bot platform (**Voice Chessbot**).
+1. A client-side, local-first web/mobile chess analyzer (**ChessNow Analyzer**).
+2. A cloud-dependent telephony/voice bot platform (**ChessNow Voice**).
 
-Keeping them in a single repository creates conflicts in security, deployment workflows, dependency size, and user experience. Separating them into two repositories—`chesslens-client` (Frontend & iOS App) and `chess-voice-backend` (Telephony Server)—will streamline development, keep the local client secure, and simplify backend operations.
+Keeping them in a single repository creates conflicts in security, deployment workflows, dependency size, and user experience. Separating them into two repositories—`chessnow-client` (Frontend & iOS App) and `chess-voice-backend` (Telephony Server)—will streamline development, keep the local client secure, and simplify backend operations.
 
 ---
 
 ## 🔍 Architecture Comparison
 
-| Dimension | ChessLens (Local Analyzer) | Voice Chessbot (Telephony Platform) |
+| Dimension | ChessNow Analyzer (Local) | ChessNow Voice (Telephony Platform) |
 | :--- | :--- | :--- |
 | **Primary Goal** | Free, instant local analysis using Stockfish (offline). | Voice-based chess play via incoming phone calls. |
 | **Hosting Requirement**| Static Web Hosting (GitHub Pages, Netlify, Vercel) or App Store packaging. | Web Server with public HTTPS endpoints (Render, Railway, AWS). |
@@ -40,18 +40,18 @@ Keeping them in a single repository creates conflicts in security, deployment wo
   - The backend repository maintains its own virtual environment and Dockerfiles for heavy voicebot processing.
 
 ### 3. Deployments and Platform Constraints
-- **ChessLens Client**: Designed to run inside standard browser threads or iOS WebViews. It compiles into static HTML/JS assets. Deploys are instant and cost zero dollars on static hosts.
+- **ChessNow Client**: Designed to run inside standard browser threads or iOS WebViews. It compiles into static HTML/JS assets. Deploys are instant and cost zero dollars on static hosts.
 - **Voicebot Backend**: Requires a persistent container to listen to Twilio webhook traffic, spin up engine instances, and talk to database servers. This requires managed container hosting (Docker).
 
 ---
 
 ## 🗺️ Proposed Target Architecture
 
-### Repository 1: `chesslens-client` (Frontend & iOS App)
+### Repository 1: `chessnow-client` (Frontend & iOS App)
 A lightweight repository containing all user interface assets.
 - **Directory Structure**:
   ```text
-  chesslens-client/
+  chessnow-client/
   ├── static/                # Web app assets (index.html, app.js, style.css)
   │   ├── js/
   │   │   └── stockfish.js   # Stockfish WebAssembly worker
@@ -81,14 +81,14 @@ A Python repository containing the voice processing pipeline and game databases.
 
 ## 🔌 Synchronization Bridge (API Contract)
 
-To maintain a unified experience (where games played on the phone can be reviewed inside the ChessLens client app), the two repositories will communicate over a simple REST API:
+To maintain a unified experience (where games played on the phone can be reviewed inside the ChessNow client app), the two repositories will communicate over a simple REST API:
 
 ```mermaid
 sequenceDiagram
     participant User as Phone Caller
     participant Backend as Voicebot Backend (Port 5174)
     participant DB as PostgreSQL Database
-    participant Frontend as ChessLens Client App
+    participant Frontend as ChessNow Client App
 
     User->>Backend: Calls phone number to play
     Backend->>DB: Updates game record (PGN, moves)
