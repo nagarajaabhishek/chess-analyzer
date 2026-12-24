@@ -243,7 +243,7 @@ def test_huge_scores_are_separated(monkeypatch):
 
 @pytest.mark.parametrize("asked,used", [("99999", 3190), ("100", 600), ("800", 800)])
 def test_announced_rating_is_the_one_she_plays_at(client, asked, used):
-    heard = client.post("/api/voice", data={"From": CALLER, "elo": asked}).data.decode()
+    heard = client.post("/api/voice?start=game", data={"From": CALLER, "elo": asked}).data.decode()
     game = db.session.query(Game).one()
     assert game.bot_elo == used and f"Thara ({used})" in heard
 

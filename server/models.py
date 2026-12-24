@@ -9,6 +9,7 @@ class User(db.Model):
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     elo = db.Column(db.Integer, default=1000)
     sms_opt_out = db.Column(db.Boolean, default=False)  # STOP replies / Twilio 21610
+    puzzle_level = db.Column(db.Integer, nullable=True)  # difficulty of the next puzzle; None before the first
     
     # Relationship to games
     games = db.relationship("Game", backref="user", lazy=True, cascade="all, delete-orphan")
@@ -63,6 +64,37 @@ class CallTurn(db.Model):
     result = db.Column(db.String(20), nullable=False)  # played | confirm | command | misheard | silence | error | other
     confidence = db.Column(db.Float, nullable=True)    # of Twilio's speech recognition
     server_ms = db.Column(db.Integer, nullable=False)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
+
+class Practice(db.Model):
+    """The puzzle a caller is working on. One row per caller; replaced by the next one."""
+    __tablename__ = "practice"
+    caller = db.Column(db.String(30), primary_key=True)
+    call_sid = db.Column(db.String(64), nullable=False, default="")  # the call it was last used in
+    kind = db.Column(db.String(10), nullable=False)      # "puzzle"
+    item = db.Column(db.String(20), nullable=False)      # puzzle id
+    ply = db.Column(db.Integer, nullable=False, default=0)    # moves made, the opponent's included
+    step = db.Column(db.Integer, nullable=False, default=0)   # goes up with every answer that counted
+    wrong = db.Column(db.Integer, nullable=False, default=0)
+    hints = db.Column(db.Integer, nullable=False, default=0)
+    question = db.Column(db.Text, nullable=True)         # JSON [kind, UCI moves], e.g. "did you mean ...?"
+    result = db.Column(db.String(10), nullable=True)     # None while open, then solved | helped | shown
+    updated_at = db.Column(db.DateTime, nullable=False, index=True)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
+
+class PuzzleResult(db.Model):
+    """A puzzle this caller has finished, so that it doesn't come again."""
+    __tablename__ = "puzzle_results"
+    caller = db.Column(db.String(30), primary_key=True)
+    puzzle_id = db.Column(db.String(20), primary_key=True)
+    result = db.Column(db.String(10), nullable=False)    # solved | helped | shown
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)

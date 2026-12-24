@@ -111,7 +111,7 @@ def test_play_again(phone, seed, said, again):
     p = phone()
     p.say("resign")
     heard = p.say(said)
-    assert ("Starting a new game" in heard) == again
+    assert ("What is your first move" in heard) == again
     assert p.hung_up != again
 
 

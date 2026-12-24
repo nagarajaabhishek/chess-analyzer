@@ -10,6 +10,7 @@
 window.VoiceCall = (() => {
   const VOICE_PATH = "/api/voice";
   const MOVE_PATH = "/api/voice/process_move";
+  const PRACTICE_PATH = "/api/voice/practice/answer";
   const MAX_REDIRECTS = 6;
   const MAX_FAILURES = 3;       // in a row, then the call ends
   const MAX_SILENCES = 3;       // in a row, then we stop listening until asked
@@ -172,17 +173,20 @@ window.VoiceCall = (() => {
 
   // ── Listening ───────────────────────────────────────
 
-  /** A friend game asks again after a silence, because the friend may have moved. */
-  const waitsForFriend = () => /[?&]heard=/.test(call.question?.onSilence || "");
+  /** Some questions have the server act on a silence: a friend may have moved, or a puzzle
+      or the first question goes on without an answer. It counts those silences itself. */
+  const serverActsOnSilence = () =>
+    /[?&]heard=|^\/api\/voice\/(practice|menu)\b/.test(call.question?.onSilence || "");
 
   function listen() {
     stopListening();
     const c = call;
     if (!c?.question || c.paused) return;
+    c.question.since ??= Date.now();
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (c.muted || c.noMicrophone || !Recognition) {
       $("call-feedback").textContent = c.muted ? "Muted. You can still type your move." : "Type your move below.";
-      if (waitsForFriend()) c.timer = setTimeout(silence, c.question.timeout * 1000);
+      if (serverActsOnSilence()) c.timer = setTimeout(silence, c.question.timeout * 1000);
       return;
     }
 
@@ -227,15 +231,17 @@ window.VoiceCall = (() => {
     if (!c?.question) return;
     if ($("call-text-input").value.trim()) return waitForTyping();
     const next = c.question.onSilence;
-    const friend = waitsForFriend();
-    if (friend && next !== c.lastSilence) c.silences = 0; // the server counts these itself
+    const serverActs = serverActsOnSilence();
+    // The browser gives up listening after a few seconds, a puzzle allows more time to think
+    if (serverActs && Date.now() - c.question.since < c.question.timeout * 1000 - 500) return listen();
+    if (serverActs && next !== c.lastSilence) c.silences = 0;
     c.lastSilence = next;
     if (++c.silences >= MAX_SILENCES) {
       c.paused = true;
       $("call-feedback").textContent = "Tap the microphone or type your move.";
       return;
     }
-    if (friend) request(next);
+    if (serverActs) request(next);
     else listen();
   }
 
@@ -253,8 +259,8 @@ window.VoiceCall = (() => {
     if (!c?.question) return false;
     const { action } = c.question;
     const menu = action.split("?")[0] !== MOVE_PATH;
-    // On the main prompt 1 resigns, so a misheard "1" must not count as the key
-    const key = /^\d$/.test(text) && (menu || !spoken);
+    // 1 resigns a game and 4 leaves a puzzle, so a misheard number must not count as the key
+    const key = /^\d$/.test(text) && (!spoken || (menu && action.split("?")[0] !== PRACTICE_PATH));
     c.silences = c.micFailures = 0;
     c.lastSilence = "";
     c.paused = false;

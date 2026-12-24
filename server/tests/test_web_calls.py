@@ -9,7 +9,8 @@ from conftest import CALLER, FRIEND, digits
 from models import CallLog, Game, db
 
 CONVERSATION = ["/api/voice", "/api/voice/calibrate", "/api/voice/process_move",
-                "/api/voice/process_promotion", "/api/voice/confirm_move", "/api/voice/play_again"]
+                "/api/voice/process_promotion", "/api/voice/confirm_move", "/api/voice/menu", "/api/voice/practice",
+                "/api/voice/practice/answer"]
 
 
 @pytest.fixture

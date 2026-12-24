@@ -183,7 +183,7 @@ def test_playing_only_as_black_is_not_a_new_caller(players, start, ratings):
     _, black = players
     black.press("1")
     heard = black.say("yes")
-    assert "Starting a new game" in heard and "are you new to chess" not in heard
+    assert "What is your first move" in heard and "are you new to chess" not in heard
     black.client.post("/api/voice/calibrate", data={"From": FRIEND, "Digits": "3"})
     assert ratings()[1] == 984
 
@@ -430,7 +430,7 @@ def test_finished_board_left_open_is_settled_once(players, start, game, ratings)
 
 def test_web_call_and_play_again_lead_into_the_friend_game(client, players, start, game):
     gid = start("e4 e5")
-    for url, data in [("/api/voice", {"elo": "800"}), ("/api/voice/play_again", {"Digits": "1"})]:
+    for url, data in [("/api/voice", {"elo": "800"}), ("/api/voice/menu?after=game", {"Digits": "1"})]:
         client.post(url, data={"From": CALLER, **data})
         assert game(gid).result == "*"
 

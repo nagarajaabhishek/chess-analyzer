@@ -43,25 +43,35 @@ def join_account(conn, old):
     """Move everything from `old` to its 11-digit key. Returns a summary line."""
     new = "1" + old
     both = {"old": old, "new": new}
-    user_sql = text("SELECT elo, sms_opt_out FROM users WHERE phone_number = :p")
+    user_sql = text("SELECT elo, sms_opt_out, puzzle_level FROM users WHERE phone_number = :p")
     old_user = conn.execute(user_sql, {"p": old}).one()
     new_user = conn.execute(user_sql, {"p": new}).one_or_none()
 
     if new_user is None:
-        conn.execute(text("INSERT INTO users (phone_number, created_at, elo, sms_opt_out) "
-                          "SELECT :new, created_at, elo, sms_opt_out FROM users WHERE phone_number = :old"), both)
+        conn.execute(text("INSERT INTO users (phone_number, created_at, elo, sms_opt_out, puzzle_level) "
+                          "SELECT :new, created_at, elo, sms_opt_out, puzzle_level FROM users WHERE phone_number = :old"), both)
         rating = old_user.elo
     else:
         finished = conn.execute(text(
             f"SELECT COUNT(*) FROM games WHERE {VOICE} AND result NOT IN ('*', 'aborted') "
             "AND (user_phone = :new OR white_phone = :new OR black_phone = :new)"), both).scalar()
         rating = new_user.elo if finished else old_user.elo
-        conn.execute(text("UPDATE users SET elo = :elo, sms_opt_out = :out WHERE phone_number = :new"),
-                     {"new": new, "elo": rating, "out": bool(old_user.sms_opt_out or new_user.sms_opt_out)})
+        conn.execute(text("UPDATE users SET elo = :elo, sms_opt_out = :out, puzzle_level = :level WHERE phone_number = :new"),
+                     {"new": new, "elo": rating, "out": bool(old_user.sms_opt_out or new_user.sms_opt_out),
+                      "level": max((l for l in (old_user.puzzle_level, new_user.puzzle_level) if l is not None), default=None)})
 
     moved = conn.execute(text("SELECT COUNT(*) FROM games WHERE user_phone = :old"), both).scalar()
     for column in ("user_phone", "white_phone", "black_phone", "draw_offered_by"):
         conn.execute(text(f"UPDATE games SET {column} = :new WHERE {column} = :old"), both)
+
+    # Finished puzzles, and the newer of two open ones
+    conn.execute(text("DELETE FROM puzzle_results WHERE caller = :old AND puzzle_id IN "
+                      "(SELECT puzzle_id FROM puzzle_results WHERE caller = :new)"), both)
+    conn.execute(text("UPDATE puzzle_results SET caller = :new WHERE caller = :old"), both)
+    rows = conn.execute(text("SELECT caller FROM practice WHERE caller IN (:old, :new) ORDER BY updated_at DESC"), both).all()
+    for (caller,) in rows[1:]:
+        conn.execute(text("DELETE FROM practice WHERE caller = :p"), {"p": caller})
+    conn.execute(text("UPDATE practice SET caller = :new WHERE caller = :old"), both)
 
     # Close games that can no longer be played: the same person on both sides, or an
     # empty game that would hide one with moves. Marked as acknowledged, so callers

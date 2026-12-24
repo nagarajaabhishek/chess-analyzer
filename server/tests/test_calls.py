@@ -39,7 +39,7 @@ def test_play_again_and_goodbye(phone, seed):
     seed("e4 e5")
     p = phone()
     p.press("1")
-    assert "Starting a new game" in p.say("yes")
+    assert "What is your first move" in p.say("yes")
     p.say("resign")
     p.say("no thanks")
     assert p.hung_up

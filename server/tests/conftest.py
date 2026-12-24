@@ -27,12 +27,20 @@ import chess.engine
 import pytest
 
 import app as server
-from models import AuthSession, CallLog, CallTurn, EventLog, Game, User, db
+import puzzles
+from models import AuthSession, CallLog, CallTurn, EventLog, Game, Practice, PuzzleResult, User, db
 
 server.CACHE_FILE = os.path.join(_TMP, "analysis_cache.json")
 
 CALLER = "+15550001111"
 FRIEND = "+15550002222"
+
+
+# Real Lichess puzzles: two moves with a check at the start, and a mate in one
+PUZZLES = [
+    puzzles.Puzzle("hZuFe", 1500, "8/1R3pk1/4P3/2P2K1p/6p1/8/7P/5r2 w - - 0 1", ("f5g5", "g4g3", "h2g3"), ("endgame",)),
+    puzzles.Puzzle("mate1", 900, "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1", ("a1a8",), ("mateIn1",)),
+]
 
 
 def digits(phone):
@@ -106,8 +114,12 @@ class Phone:
                 return " ".join(heard)
         raise AssertionError("TwiML redirect loop: " + " | ".join(heard))
 
-    def call(self):
-        return self._request("/api/voice")
+    def call(self, choose="game"):
+        """Call, and pick this at the first question if there is one. None leaves it open."""
+        heard = self._request("/api/voice")
+        if choose and self.action.startswith("/api/voice/menu"):
+            heard += " " + self.say(choose)
+        return heard
 
     def say(self, text):
         return self._request(self.action, SpeechResult=text)
@@ -130,11 +142,12 @@ def isolated(monkeypatch):
     monkeypatch.setattr(server, "find_stockfish", lambda: "fake-stockfish")
     monkeypatch.setattr(chess.engine.SimpleEngine, "popen_uci", lambda *a, **k: FakeEngine())
     monkeypatch.setattr(FakeEngine, "calls", [])
+    monkeypatch.setattr(server, "_library", {p.id: p for p in PUZZLES})
     monkeypatch.setattr(server.random, "gauss", lambda mean, spread: mean)  # no mistakes unless a test wants them
     for store in (server.pending_otps, server.otp_rate_limits):
         store.clear()
     with server.app.app_context():
-        for model in (AuthSession, CallLog, CallTurn, EventLog, Game, User):
+        for model in (AuthSession, CallLog, CallTurn, EventLog, Game, Practice, PuzzleResult, User):
             db.session.execute(db.delete(model))
         db.session.commit()
         yield
