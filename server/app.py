@@ -40,6 +40,7 @@ tasks = {}  # In-memory task store
 
 # ── Database Configuration ──
 from models import db, AuthSession, User, Game, CallLog, CallTurn, EventLog, Feedback
+import commentary
 import speech_moves
 from phone_numbers import NANP_ONLY_MSG, canonical, canonical_nanp, is_hidden
 
@@ -159,7 +160,6 @@ CHESS_VOCABULARY_HINTS = (
     "g1, g2, g3, g4, g5, g6, g7, g8, h1, h2, h3, h4, h5, h6, h7, h8, "
     "resign, draw, takeback, undo, repeat, position, last move, whose turn, status, help"
 )
-GEMINI_API_KEY      = os.environ.get("GEMINI_API_KEY", "")
 
 # Public base URL for game review links (override via BASE_URL env var)
 BASE_URL = os.environ.get("BASE_URL", "https://chessnow.app")
@@ -1519,73 +1519,19 @@ def decode_mulaw_to_wav(mulaw_bytes):
     return wav_io
 
 
-def generate_bot_commentary(bot_elo, player_move, bot_move, evaluation_details="", commentary_style="formal"):
-    """
-    Calls the Gemini API using requests to generate a personalized spoken comment from Thara,
-    reacting in character to the latest chess moves and evaluation.
-    """
-    if not GEMINI_API_KEY or commentary_style == "minimal":
+def _thara_comment(board, style):
+    """Her comment on the caller's last move, after she has answered it. May be empty."""
+    if style == "minimal":
         return ""
-        
-    persona_name = "Thara"
-    persona_desc = (
-        f"You are Thara, a professional, focused, and formal chess companion. "
-        f"You have an ELO rating of {bot_elo}. You speak clearly, politely, and formally. "
-        f"Avoid any trash talk or distracting personality traits. Focus on the move notation "
-        f"and formal, brief chess advice or evaluation comments."
-    )
-
-    move_context = f"The human player played '{player_move}'." if player_move else "This is the start of the game."
-    bot_context = f"You responded by playing '{bot_move}'."
-    eval_context = f"Stockfish evaluations about this position: '{evaluation_details}'." if evaluation_details else ""
-    
-    prompt = f"""
-System Instructions:
-{persona_desc}
-
-Rule Constraints:
-1. Speak as {persona_name}.
-2. React naturally to the current moves and board state.
-3. Keep the response under 22 words.
-4. Output ONLY your spoken dialogue. No tags, no comments, no 'Thara:' prefix. Just the quote.
-
-Context:
-- {move_context}
-- {bot_context}
-- {eval_context}
-"""
-
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-    payload = {
-        "contents": [{
-            "parts": [{
-                "text": prompt
-            }]
-        }],
-        "generationConfig": {
-            "maxOutputTokens": 60,
-            "temperature": 0.7
-        }
-    }
-    
+    path = find_stockfish()
+    if not path:
+        return ""
     try:
-        resp = requests.post(url, json=payload, timeout=4)
-        if resp.status_code == 200:
-            resp_data = resp.json()
-            candidates = resp_data.get("candidates", [])
-            if candidates:
-                text = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
-                if text.startswith('"') and text.endswith('"'):
-                    text = text[1:-1]
-                elif text.startswith("'") and text.endswith("'"):
-                    text = text[1:-1]
-                return _xml_escape(text)
-        else:
-            print(f"⚠️ Gemini API error {resp.status_code}: {resp.text[:200]}")
-    except Exception as e:
-        print(f"⚠️ Gemini API exception: {e}")
-        
-    return ""
+        with chess.engine.SimpleEngine.popen_uci(path) as engine:
+            return commentary.comment(engine, board)
+    except Exception as e:  # a comment is never worth losing the call
+        print(f"⚠️ Comment failed: {type(e).__name__}: {e}")
+        return ""
 
 
 def get_call_phone(call_sid):
@@ -2914,7 +2860,7 @@ def voice_call():
             return make_twiml_response(intro + question)
 
         bot_played_san = None
-        bot_commentary = None
+        bot_commentary = ""
         if game.source == "voice_bot" and board.turn == bot_color:
             ai_move = _think(board, game.bot_elo or 1500)
             if not ai_move:
@@ -2928,26 +2874,10 @@ def voice_call():
                 _save_pgn(game, board)
                 db.session.commit()
 
-            # Generate AI commentary for bot persona
-            player_move_san = None
-            if len(board.move_stack) >= 2:
-                temp_board = board.copy()
-                temp_board.pop()  # Undo bot's move
-                player_move_obj = temp_board.move_stack[-1] if temp_board.move_stack else None
-                if player_move_obj:
-                    temp_board.pop()  # Undo player's move to get SAN
-                    player_move_san = temp_board.san(player_move_obj)
-
-            bot_commentary = generate_bot_commentary(
-                bot_elo=game.bot_elo or 1500,
-                player_move=player_move_san,
-                bot_move=bot_played_san,
-                commentary_style=game.commentary_style or "formal"
-            )
-
             if board.is_game_over():
-                prefix_speech = bot_commentary if bot_commentary else f"I play {_san_to_speech(bot_played_san)}."
-                return make_twiml_game_over_response(board, game, phone_clean, prefix=prefix_speech)
+                return make_twiml_game_over_response(board, game, phone_clean,
+                                                     prefix=f"I play {_san_to_speech(bot_played_san)}.")
+            bot_commentary = _thara_comment(board, game.commentary_style)
 
         if is_start_of_game and confirm_msg and not bot_played_san:
             msg = f"{confirm_msg} What is your first move?"
@@ -2969,20 +2899,14 @@ def voice_call():
                 msg = f"{greeting} You are playing White against {opponent_name}. What is your first move?"
             else:
                 if bot_played_san:
-                    if bot_commentary:
-                        msg = f"{greeting} You are playing Black against {opponent_name}. {bot_commentary} What is your first move?"
-                    else:
-                        bot_move_speech = _san_to_speech(bot_played_san)
-                        msg = f"{greeting} You are playing Black against {opponent_name}. I play {bot_move_speech}. What is your first move?"
+                    bot_move_speech = _san_to_speech(bot_played_san)
+                    msg = f"{greeting} You are playing Black against {opponent_name}. I play {bot_move_speech}. What is your first move?"
                 else:
                     msg = f"{greeting} You are playing Black against {opponent_name}. What is your first move?"
         else:
             if bot_played_san:
-                if bot_commentary:
-                    msg = bot_commentary
-                else:
-                    bot_move_speech = _san_to_speech(bot_played_san)
-                    msg = f"I play {bot_move_speech}."
+                # The comment comes first, so that her move is the last thing the caller hears.
+                msg = f"{bot_commentary} I play {_san_to_speech(bot_played_san)}.".strip()
             elif resuming:
                 msg = f"This is your game against {game.black_player if user_color == 'white' else game.white_player}."
                 if board.move_stack:

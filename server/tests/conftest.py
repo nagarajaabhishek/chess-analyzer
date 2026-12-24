@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 # database at import time. load_dotenv() does not override variables that are set.
 _TMP = tempfile.mkdtemp(prefix="chessnow-tests-")
 for _name in ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_PHONE_NUMBER",
-              "GEMINI_API_KEY", "ADMIN_TOKEN", "BASE_URL",
+              "GEMINI_API_KEY", "THARA_LOCAL_AI", "ADMIN_TOKEN", "BASE_URL",
               "FLASK_ENV", "ENV", "TWILIO_USE_LOCAL_WHISPER",
               "FEEDBACK_EMAIL", "RESEND_API_KEY"):
     os.environ[_name] = ""
