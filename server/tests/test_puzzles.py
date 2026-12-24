@@ -392,7 +392,7 @@ def test_real_puzzles_can_be_solved_by_voice(phone, only):
     assert not problems, f"{len(problems)} failed, first ones: {problems[:4]}"
 
 
-@pytest.mark.parametrize("said,expected", [("no", "Goodbye"), ("no thanks", "Goodbye"), ("play", "new to chess"),
+@pytest.mark.parametrize("said,expected", [("no", "Goodbye"), ("no thanks", "Goodbye"), ("Play.", "new to chess"),
                                            ("let's play", "new to chess")])
 def test_plain_answers_to_the_first_question(phone, said, expected):
     p = phone()

@@ -3514,7 +3514,7 @@ def voice_menu():
         answer = speech_moves.yes_no(speech, extra_yes=("again", "another", "ok", "okay", "please", "continue"))
         if answer is not None and (after or not answer):
             wanted = offered if answer else "none"
-        elif "play" in speech.lower().split():
+        elif re.search(r"\bplay\b", speech, re.IGNORECASE):
             wanted = "game"
         elif {"stop", "goodbye", "bye", "quit"} & set(speech.lower().strip(".!").split()):
             wanted = "none"
