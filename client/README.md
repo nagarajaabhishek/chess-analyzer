@@ -17,6 +17,7 @@ This folder (`client/`) is the Analyzer product. The phone Voice bot lives in `.
 | Win%-based accuracy + Brilliant / Great / Miss | No — `static/js/review-math.js` |
 | Live eval / multi-PV on the board | No — same WASM worker |
 | iOS Capacitor wrapper | No — ships `static/` as the web assets |
+| Android Capacitor wrapper | No — same `static/` assets |
 | Phone auth, voice call UI, challenge SMS, saved cloud games | Yes — `../server/` (ignore while building Analyzer) |
 
 If Flask is not running, the app sets `useLocalWasm = true` and stays fully usable for analysis.
@@ -82,6 +83,14 @@ Analysis results are cached under `localStorage` keys prefixed `review_v3_` (bum
 
 ---
 
+## Google Drive backup (optional)
+
+My games can back up recorded games to the player's own Google Drive and restore them on another device. It is hidden until the client IDs are filled in at the top of `static/js/drive-backup.js`. Setup steps, rules and open questions: [docs/designs/google-drive-backup.md](../docs/designs/google-drive-backup.md).
+
+Tests, with Drive faked: `npm test`
+
+---
+
 ## Project layout
 
 ```text
@@ -98,6 +107,7 @@ client/
 │   ├── pieces/
 │   └── pages/
 ├── ios/                    # Capacitor iOS project
+├── android/                # Capacitor Android project
 ├── capacitor.config.json   # webDir = "static"
 └── package.json
 ```
@@ -146,6 +156,62 @@ npx cap open ios
 - `webDir` is `static`
 - After HTML/JS/CSS or engine copy: `npx cap sync ios` before Xcode build
 - Bundle ID must stay `com.abhisheknagaraja.chesslens`
+
+### Home screen widgets (iOS 17+)
+
+Four WidgetKit widgets: **ChessNow buttons** (medium, with Record a game, My games and Analyze latest Chess.com game), **Record a game**, **My games** and **Chess.com analysis**. The app itself still runs on iOS 15.
+
+| File | Job |
+|------|-----|
+| `static/js/widgets.js` | Sends saved games and the last Chess.com review to the widgets; handles widget taps. Does nothing outside the iPhone app |
+| `ios/App/App/BridgeViewController.swift` | Capacitor plugin: stores the data, reloads the widgets, checks incoming links |
+| `ios/App/Shared/WidgetData.swift` | Data format and the accepted links (`chessnow://record`, `games`, `game/<id>`, `review`, `latest`, `analysis`) |
+| `ios/App/Widgets/` | The widget extension, `com.abhisheknagaraja.chesslens.widgets` |
+
+- Data goes through the App Group `group.com.abhisheknagaraja.chesslens` and stays on the device. Widgets make no network requests. **Analyze latest** opens the app, which then gets the newest finished game from Chess.com.
+- When you change the format in `WidgetData.swift`, also raise the number in `KEY` in `widgets.js`.
+- Widgets show the last data the app wrote. "Not reviewed yet" is only as fresh as the last time games were loaded in the app.
+- First build for a real iPhone: in Xcode, open **Signing & Capabilities** for both the **App** and **ChessNowWidgets** targets, so Xcode can register the App Group and the widget's ID with the team.
+
+---
+
+## Android (Capacitor)
+
+Needs JDK 21 and the Android SDK (platform 36, build-tools 36.0.0). Android Studio includes both. Without it:
+
+```bash
+brew install openjdk@21
+# Command-line tools: https://developer.android.com/studio#command-line-tools-only
+# unzip to ~/Library/Android/sdk/cmdline-tools/latest, then:
+export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
+export ANDROID_HOME=~/Library/Android/sdk
+export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
+sdkmanager "platform-tools" "emulator" "platforms;android-36" "build-tools;36.0.0" "system-images;android-36;google_apis;arm64-v8a"
+avdmanager create avd -n ChessNow_Small -k "system-images;android-36;google_apis;arm64-v8a" -d small_phone
+```
+
+Build and run (from `client/`, with the exports above):
+
+```bash
+npm install
+npx cap sync android          # after every HTML/JS/CSS change
+emulator -avd ChessNow_Small &
+cd android && ./gradlew installDebug
+adb shell am start -n com.abhisheknagaraja.chesslens/.MainActivity
+```
+
+**Board drawn in misplaced strips in the emulator?** That is the emulator's graphics driver, not the app (seen with emulator 37.3 on Apple silicon). Turn off GPU rasterization in the emulator's WebView, then restart the app:
+
+```bash
+adb shell "echo '_ --disable-gpu-rasterization' > /data/local/tmp/webview-command-line"
+```
+
+How Android differs from iPhone:
+
+- **Application ID:** `com.abhisheknagaraja.chesslens`, permanent after the first Play Store upload. The visible name is ChessNow.
+- **Saved games** are in the app's private storage (`files/games/*.pgn`), so no storage permission is needed. They are not visible in a file manager, are left out of Google's cloud backup, and are **deleted on uninstall**. Export to keep them.
+- **Back button and gesture:** `static/js/android-back.js` closes open sheets, then goes up one screen; only the home screen leaves the app. A new screen or sheet that needs its own Back behaviour goes there.
+- **Launcher icon and splash** are the split pawn from `static/logo.svg`, redrawn in `android/app/src/main/res/drawable/ic_launcher_*.xml`. The PNGs in `mipmap-*` are only for Android 7.
 
 ---
 

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The split pawn from static/logo-mark.svg, inside the 66dp safe zone. Also the splash icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="0.14" android:scaleY="0.14" android:translateX="18.16" android:translateY="18.16">
+        <path android:fillColor="#F0D9B5" android:pathData="M256 84a66 66 0 0 0-42 117h-30a16 16 0 0 0 0 32h30c-2 62-22 104-62 134a12 12 0 0 0-4 9v0h108z" />
+        <path android:fillColor="#F0D9B5" android:pathData="M256 392H140a16 16 0 0 0-16 16v20h132z" />
+    </group>
+    <group android:scaleX="-0.14" android:scaleY="0.14" android:translateX="89.84" android:translateY="18.16">
+        <path android:fillColor="#D4A055" android:pathData="M256 84a66 66 0 0 0-42 117h-30a16 16 0 0 0 0 32h30c-2 62-22 104-62 134a12 12 0 0 0-4 9v0h108z" />
+        <path android:fillColor="#D4A055" android:pathData="M256 392H140a16 16 0 0 0-16 16v20h132z" />
+    </group>
+</vector>

@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Frequently Asked Questions — ChessNow</title>
+  <meta name="description" content="Answers about recording club chess games, where they are saved, reviewing them with Stockfish 19, exporting PGN, and playing by phone.">
   <link rel="stylesheet" href="/style.css">
   <link rel="preconnect" href="https://fonts.googleapis.com"/>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
@@ -26,51 +27,109 @@
 
 <main id="main-content" class="content-container">
   <h1>Frequently Asked Questions</h1>
-  <p>Find answers to common questions about ChessNow's voice chess hotline, website analysis dashboard, accessibility support, and more.</p>
+  <p>Privacy, recording club games, reviewing them with Stockfish, and playing by phone.</p>
 
-  <h3>How do I start a game on ChessNow?</h3>
-  <p>Simply call our phone hotline at <strong>+1-(4-CHESSNOW-3)</strong> (or +1-424-377-6693) to start playing immediately against our chess engine, Thara, or a friend via PvP. No app download or account creation required.</p>
+  <h2>Privacy and cost</h2>
 
-  <h3>What does it cost to use ChessNow?</h3>
-  <p>ChessNow is completely free to use. You only pay for standard local/long-distance phone call rates as charged by your phone service provider. There are no premium hotline charges or subscription fees.</p>
+  <h3>Are my games shared with anyone or stored in a cloud?</h3>
+  <p>No. The games you record and the analysis of your games stay on your device. There is no account and no cloud copy.</p>
 
-  <h3>What kinds of phones are supported?</h3>
-  <p>ChessNow works on any phone, including landlines, basic flip phones, and smartphones. There is no internet connection or app installation required to play.</p>
+  <h3>What does use the internet?</h3>
+  <p>Importing from Chess.com sends the username you enter to Chess.com. When you review an imported or pasted game, the two player names are looked up there to show their flags. Names in games saved in My games are never sent. Voice play, phone sign-in and games with friends use the ChessNow server. The website also loads fonts and some images from other sites, and counts taps on the call button without recording who tapped.</p>
 
-  <h3>How do I speak my chess moves?</h3>
-  <p>Speak moves using Standard Algebraic Notation (SAN) like "e4", "Knight to f3", "Castle kingside", or specify coordinates like "e2 to e4". You can also use the NATO phonetic alphabet (e.g., "Echo four"). Refer to our <a href="/guides/voice-commands">Voice Reference Guide</a> for a full list of formats.</p>
+  <h3>Is ChessNow really free?</h3>
+  <p>Yes. Analysis runs on your own device and your games are stored there, so both are free with no limit on how many games you review. ChessNow is open source under GPL-3.0, and the code is on <a href="https://github.com/nagarajaabhishek/chess-analyzer">GitHub</a>.</p>
 
-  <h3>What if ChessNow mishears my move?</h3>
-  <p>ChessNow uses robustness checks. If a move is uncertain or matches piece+target fallback patterns, it asks you to confirm by prompting: <em>"I heard [move]. Press 1 or say yes to play it, or say no to try again."</em> You can simply say "no" or press 2 to cancel and try again.</p>
+  <h2>Recording and saving games</h2>
 
-  <h3>Can I play against a friend?</h3>
-  <p>Yes! You can initiate a Player vs Player (PvP) game from our website lobby, enter their phone number to generate a challenge, and play with each other over the phone line.</p>
+  <h3>How do I record a club game?</h3>
+  <p>Open <a href="/#record">Record a game</a>, enter the players, event, date and an optional description, then play the moves for both sides on the board. ChessNow writes the notation as you go. You can undo a move, step back through the game and set the result at the end.</p>
 
-  <h3>How does the rating system work?</h3>
-  <p>ChessNow maintains a standard Elo-style rating for your phone number. Your rating increases or decreases based on your performance against Thara or other players. Ratings are calculated automatically on game termination.</p>
+  <h3>Does the engine run while I record?</h3>
+  <p>No. While you record there is no score, no arrows and no hints. Each game has its own Analysis switch, which stays off until you turn it on.</p>
 
-  <h3>Can I see my games after playing?</h3>
-  <p>Yes. Every game is saved. You will receive an SMS recap link, and if you sync your phone number with our companion website, you can review all past games on an interactive board.</p>
+  <h3>Can I use ChessNow during a tournament game?</h3>
+  <p>Many clubs and tournaments don't allow phones or computers during play, so check the rules first. You can always enter the game from your paper scoresheet afterwards.</p>
+
+  <h3>Where are my recorded games saved?</h3>
+  <p>On your device only. On the website they are kept in this browser's storage. If you build the iPhone app, each game is a PGN file that also appears in the Files app under On My iPhone, ChessNow, games. There is no cloud copy and games don't sync between devices.</p>
+
+  <h3>Can I add other games to My games?</h3>
+  <p>Yes. Choose Import in My games to add PGN files or pasted games. To keep a Chess.com game, open its review and save it from the Export sheet.</p>
+
+  <h3>Can I lose my recorded games?</h3>
+  <p>Yes. Clearing this browser's site data, or deleting the iPhone app, deletes them. To keep a backup, open <a href="/#my-games">My games</a> and choose Export all games.</p>
+
+  <h3>Does it work on iPhone and Android?</h3>
+  <p>Yes, in your phone's browser. It isn't in the App Store or Google Play. The code is on <a href="https://github.com/nagarajaabhishek/chess-analyzer">GitHub</a>, and you can build the iPhone app from it with Xcode.</p>
+
+  <h3>Do I need an account?</h3>
+  <p>No. Recording, importing and reviewing games all work without one.</p>
+
+  <h2>Reviewing games</h2>
+
+  <h3>Which games can I review?</h3>
+  <p>Games you recorded in ChessNow, public Chess.com games loaded by username, and any standard game you paste or upload as a PGN. You don't need to log in to Chess.com.</p>
+
+  <h3>What about Chess.com daily games I'm still playing?</h3>
+  <p>They are listed as in progress and link to Chess.com. ChessNow doesn't analyze them until they finish, because using an engine during a game breaks Chess.com's rules.</p>
 
   <h3>Is my game analyzed by Stockfish?</h3>
-  <p>Yes, our companion website offers complete engine analysis, including move evaluation (accuracy, blunders, mistakes, best moves) powered by Stockfish running directly inside your browser.</p>
+  <p>Yes, and it runs locally. Stockfish 19 works inside your browser, on your own device, so the analysis is free and your games aren't sent to a server for it. You get an accuracy score for each player, a win-probability chart, the engine's best lines and a rating for every move.</p>
 
-  <h3>What should screen-reader users know about the site?</h3>
-  <p>The companion website is fully optimized for screen readers like JAWS and NVDA, featuring keyboard navigation skip-links, ARIA landmarks, form labels, and focus visibility. For details, read our <a href="/accessibility">Accessibility Statement</a>.</p>
+  <h3>What do the move ratings mean?</h3>
+  <p>Each move gets a label with an emoji: 💎 Brilliant, 🔥 Great, ⭐ Best, 👍 Excellent, ✅ Good, ⚠️ Inaccuracy, ❓ Mistake, ❌ Miss or 💥 Blunder. They depend on how much the move changed your chance of winning. 📖 Book marks the first moves of the game.</p>
+
+  <h3>Can I try a different move?</h3>
+  <p>Yes. In a review, stop at any position and play another move. ChessNow scores and rates it, compares it with the move from the game and keeps it as a variation.</p>
+
+  <h3>Can I export my games?</h3>
+  <p>Yes. You can download or copy a game as PGN, including the variations you tried, or copy the current position as FEN.</p>
+
+  <h2>Playing by phone</h2>
+
+  <h3>How do I start a game by phone?</h3>
+  <p>Call <strong>+1-(4-CHESSNOW-3)</strong>, which is +1 (424) 377-6693, and play against Thara, our computer opponent. You don't need an app or an account. Voice play is still in development, so expect some rough edges.</p>
+
+  <h3>Can I use the Play Lobby?</h3>
+  <p>The Play Lobby on the website is under construction. Some parts don't work properly yet, especially games against friends.</p>
+
+  <h3>What does it cost to use ChessNow?</h3>
+  <p>ChessNow is free. If you call, you pay your phone company's normal call rates.</p>
+
+  <h3>What kinds of phones are supported?</h3>
+  <p>Any phone that can make a call, including landlines and basic flip phones. The call itself needs no internet connection.</p>
+
+  <h3>How do I speak my chess moves?</h3>
+  <p>Say moves like "e4", "Knight to f3" or "Castle kingside", or give both squares, like "e2 to e4". You can also use the NATO alphabet, such as "Echo four". The <a href="/guides/voice-commands">voice guide</a> lists what you can say.</p>
+
+  <h3>What if ChessNow mishears my move?</h3>
+  <p>When it isn't sure, it reads the move back and asks you to confirm. Say "yes" to play it or "no" to try again.</p>
+
+  <h3>How does the rating system work?</h3>
+  <p>Your phone number has an Elo-style rating that changes after each game against Thara.</p>
 
   <h3>Is ChessNow available outside the United States?</h3>
-  <p>Currently, our primary voice hotline supports callers from the US and Canada. We plan to expand support to international numbers in the future.</p>
+  <p>The phone line supports callers from the US and Canada. The website works anywhere.</p>
 
   <h3>Who is Thara?</h3>
-  <p>Thara is our custom AI chess companion who plays moves, tracks game status, and provides personalized, real-time audio commentary on your game.</p>
+  <p>Thara is the computer opponent on the phone line. She plays the moves, keeps track of the game and comments as you play.</p>
+
+  <h2>Accessibility</h2>
+
+  <h3>What should screen-reader users know about the site?</h3>
+  <p>Pages have a skip link, headings, labelled form fields and visible keyboard focus. Moving pieces on the board needs a mouse or touch screen, so to review a game without one, paste its PGN. You can also play by phone without a screen. See <a href="/accessibility">Accessibility</a>.</p>
 </main>
 
 <footer class="footer" role="contentinfo">
   <div class="footer-inner">
-    <p class="footer-copy">&copy; 2026 ChessNow. All rights reserved.</p>
+    <p class="footer-copy">&copy; 2026 ChessNow. Open source under GPL-3.0.</p>
     <div class="footer-links">
       <a href="/" class="footer-link">Home</a>
+      <a href="/#record" class="footer-link">Record a game</a>
+      <a href="/#analysis" class="footer-link">Analyze</a>
       <a href="/faq" class="footer-link">FAQ</a>
+      <a href="/pages/compare.html" class="footer-link">Compare</a>
       <a href="/accessibility" class="footer-link">Accessibility</a>
       <a href="/guides/blindfold-chess" class="footer-link">Blindfold Guide</a>
       <a href="/guides/voice-commands" class="footer-link">Voice Reference</a>

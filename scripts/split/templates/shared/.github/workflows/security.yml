@@ -1,0 +1,30 @@
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: Secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history, all branches
+          persist-credentials: false
+      # Nothing it finds is sent anywhere. The website repository scans itself.
+      - name: Scan the full history with TruffleHog
+        env:
+          VERSION: 3.101.0
+          SHA256: 6e23e5a51c4be627243c31300c3b00f0aa8582d8de691c6be1d0a0b4e4108b67
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/trufflehog.tar.gz" "https://github.com/trufflesecurity/trufflehog/releases/download/v${VERSION}/trufflehog_${VERSION}_linux_amd64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/trufflehog.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/trufflehog.tar.gz" -C "$RUNNER_TEMP" trufflehog
+          "$RUNNER_TEMP/trufflehog" git "file://$GITHUB_WORKSPACE" --no-verification --no-update --fail --github-actions

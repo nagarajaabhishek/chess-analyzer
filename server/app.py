@@ -12,7 +12,8 @@ import hmac
 import hashlib
 import time
 from functools import wraps
-from collections import OrderedDict
+from collections import OrderedDict, namedtuple
+from contextlib import contextmanager
 from xml.sax.saxutils import escape as _xml_escape
 import chess
 import chess.pgn
@@ -38,7 +39,13 @@ sock = Sock(app)
 tasks = {}  # In-memory task store
 
 # ── Database Configuration ──
-from models import db, User, Game, CallLog, EventLog, Feedback
+from models import db, AuthSession, User, Game, CallLog, CallTurn, EventLog, Feedback, Practice, PuzzleResult
+import agent
+import commentary
+import lessons
+import puzzles
+import speech_moves
+from phone_numbers import NANP_ONLY_MSG, canonical, canonical_nanp, is_hidden
 
 raw_db_url = os.environ.get("DATABASE_URL", "").strip()
 if raw_db_url:
@@ -51,6 +58,8 @@ else:
     print("💾  Connected to Local SQLite Database.")
 
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+# Hosted databases drop idle connections; without this the first call after a quiet spell fails.
+app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
 db.init_app(app)
 
 with app.app_context():
@@ -92,7 +101,11 @@ with app.app_context():
             db.session.execute(db.text("ALTER TABLE users ADD COLUMN elo INTEGER DEFAULT 1000"))
         if "sms_opt_out" not in _existing_cols:
             db.session.execute(db.text("ALTER TABLE users ADD COLUMN sms_opt_out BOOLEAN DEFAULT FALSE"))
-            db.session.commit()
+        if "puzzle_level" not in _existing_cols:
+            db.session.execute(db.text("ALTER TABLE users ADD COLUMN puzzle_level INTEGER"))
+        if "lessons_done" not in _existing_cols:
+            db.session.execute(db.text("ALTER TABLE users ADD COLUMN lessons_done INTEGER"))
+        db.session.commit()
 
     if "call_logs" in _inspector.get_table_names():
         _existing_cols = {c["name"] for c in _inspector.get_columns("call_logs")}
@@ -135,6 +148,12 @@ def add_cors_headers(response):
     return response
 
 
+def _server_error():
+    """Log the exception being handled and return a 500 that reveals nothing about it."""
+    app.logger.exception("%s %r failed", request.method, request.path)
+    return jsonify({"error": "Something went wrong. Please try again."}), 500
+
+
 # ── Twilio credentials (loaded from .env) ──
 # All Twilio REST calls and webhook-signature verification authenticate with the
 # account-level Account SID + Auth Token pair. (An API Key SID/Secret pair would also
@@ -154,17 +173,33 @@ CHESS_VOCABULARY_HINTS = (
     "g1, g2, g3, g4, g5, g6, g7, g8, h1, h2, h3, h4, h5, h6, h7, h8, "
     "resign, draw, takeback, undo, repeat, position, last move, whose turn, status, help"
 )
-GEMINI_API_KEY      = os.environ.get("GEMINI_API_KEY", "")
 
 # Public base URL for game review links (override via BASE_URL env var)
 BASE_URL = os.environ.get("BASE_URL", "https://chessnow.app")
 # Inbound local-number voice rate used for cost-per-game estimates (USD/min).
 TWILIO_VOICE_COST_PER_MIN = float(os.environ.get("TWILIO_VOICE_COST_PER_MIN", "0.0085"))
 
-if not TWILIO_AUTH_TOKEN:
-    print("⚠️  TWILIO_AUTH_TOKEN not set — incoming Twilio webhook requests will NOT be "
-          "signature-verified. Anyone who finds these URLs can forge calls/moves. "
-          "Set TWILIO_AUTH_TOKEN (Account SID's Auth Token from the Twilio console) to enable verification.")
+
+def _unsigned_twilio_allowed():
+    """Whether voice webhooks accept requests without a Twilio signature.
+
+    That lets anyone who can reach the server fake calls and moves, so it needs an
+    explicit ALLOW_UNSIGNED_TWILIO=true and never applies on a production server or
+    when TWILIO_AUTH_TOKEN is set, because real signatures can then be checked.
+    """
+    if TWILIO_AUTH_TOKEN:
+        return False
+    if "production" in (os.environ.get("ENV"), os.environ.get("FLASK_ENV")):
+        return False
+    return os.environ.get("ALLOW_UNSIGNED_TWILIO", "").strip().lower() == "true"
+
+
+if _unsigned_twilio_allowed():
+    print("⚠️  ALLOW_UNSIGNED_TWILIO is on — anyone who can reach this server can fake "
+          "calls and moves. Use it for local development only.")
+elif not TWILIO_AUTH_TOKEN:
+    print("⚠️  TWILIO_AUTH_TOKEN not set — all Twilio voice requests will be refused. Set it "
+          "(Twilio console), or for local development set ALLOW_UNSIGNED_TWILIO=true in server/.env.")
 
 CACHE_FILE = "analysis_cache.json"
 analysis_cache = {}
@@ -462,9 +497,9 @@ def run_analysis(task_id, pgn_text, username, time_per_move, cache_key=None, pho
         task["status"] = "done"
         task["progress"] = 100
 
-    except Exception as exc:
-        import traceback
-        task.update(status="error", error=f"{exc}\n{traceback.format_exc()}")
+    except Exception:
+        app.logger.exception("Game analysis failed")
+        task.update(status="error", error="Analysis failed. Please try again.")
 
 
 # ──────────────────────────────────────────────
@@ -561,10 +596,10 @@ def get_public_stats():
         voice_games = db.session.execute(
             db.select(func.count(Game.id)).filter(Game.source.in_(["voice_bot", "voice_pvp"]))
         ).scalar() or 0
-        calls = db.session.execute(db.select(func.count(CallLog.id))).scalar() or 0
+        calls = db.session.execute(db.select(func.count(CallLog.id)).where(PHONE_CALLS)).scalar() or 0
         return jsonify({"voice_games_total": voice_games, "calls_total": calls})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return _server_error()
 
 
 @app.route("/api/games/live")
@@ -588,8 +623,8 @@ def get_live_games():
                 "last_activity_at": g.last_activity_at.isoformat() if g.last_activity_at else None,
             })
         return jsonify({"games": live_games})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return _server_error()
 
 
 
@@ -668,8 +703,8 @@ def get_games(username):
 
         return jsonify({"games": formatted, "username": username, "count": len(formatted)})
 
-    except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+    except Exception:
+        return _server_error()
 
 
 @app.route("/api/analyze", methods=["POST"])
@@ -689,7 +724,7 @@ def analyze():
     # Clean phone — only attribute/save this analysis to an account if the caller
     # actually proved ownership of it via a valid session token. Otherwise treat
     # the request as anonymous rather than letting anyone write into someone else's history.
-    phone_clean = "".join(filter(str.isdigit, phone)) if phone else None
+    phone_clean = canonical(phone) or None
     if phone_clean and get_phone_for_token(token) != phone_clean:
         phone_clean = None
 
@@ -820,38 +855,43 @@ def live_eval():
             
         return jsonify({"lines": lines})
 
-    except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+    except Exception:
+        return _server_error()
 
 
 # ── Account Authentication & Database Operations ──
 
-session_tokens = {}  # token -> {"phone": phone_clean, "expires_at": timestamp}
+SIGN_IN_DAYS = 30
 pending_otps = {}    # phone_clean -> {"code": otp_code, "created_at": timestamp, "attempts": int}
 otp_rate_limits = {} # phone_clean -> last_request_timestamp
 
 def _prune_expired_sessions_and_otps():
-    """Periodically clear expired OTPs and session tokens to free memory."""
+    """Forget expired codes and sign-ins."""
     now = time.time()
     # Prune expired OTPs (older than 5 mins)
     expired_otps = [phone for phone, data in list(pending_otps.items()) if now - data["created_at"] > 300]
     for phone in expired_otps:
         pending_otps.pop(phone, None)
         
-    # Prune expired sessions
-    expired_sessions = [tok for tok, data in list(session_tokens.items()) if now > data["expires_at"]]
-    for tok in expired_sessions:
-        session_tokens.pop(tok, None)
+    db.session.execute(db.delete(AuthSession).where(AuthSession.expires_at <= _utc_now()))
+    db.session.commit()
+
+
+def _utc_now():
+    return datetime.fromtimestamp(time.time(), timezone.utc).replace(tzinfo=None)
+
+
+def _token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
 
 def get_phone_for_token(token):
-    """Retrieve the phone number if the session token is valid and not expired."""
-    if not token or token not in session_tokens:
+    """The phone number of a sign-in that is valid and not expired, else None."""
+    if not token or not isinstance(token, str):
         return None
-    token_data = session_tokens[token]
-    if time.time() > token_data["expires_at"]:
-        session_tokens.pop(token, None)
-        return None
-    return token_data["phone"]
+    sign_in = db.session.get(AuthSession, _token_hash(token))
+    return sign_in.phone_number if sign_in and sign_in.expires_at > _utc_now() else None
+
 
 def token_required(view_func):
     """Authenticate requests via Bearer token in the Authorization header or token query/JSON param."""
@@ -868,9 +908,23 @@ def token_required(view_func):
         if not phone_clean:
             return jsonify({"error": "Unauthorized session token"}), 401
             
-        request.phone_clean = phone_clean
+        request.phone_clean, request.session_token = phone_clean, token
         return view_func(*args, **kwargs)
     return wrapper
+
+
+def _mock_auth_allowed():
+    """Whether local mock sign-in is on: the code goes to the console and "123456" is accepted.
+
+    That lets anyone sign in as any phone number, so it needs an explicit
+    ALLOW_MOCK_AUTH=true and never applies on a production server or when Twilio
+    can send real codes. A missing Twilio setting alone must not turn it on.
+    """
+    if all([TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER]):
+        return False
+    if "production" in (os.environ.get("ENV"), os.environ.get("FLASK_ENV")):
+        return False
+    return os.environ.get("ALLOW_MOCK_AUTH", "").strip().lower() == "true"
 
 
 @app.route("/api/auth", methods=["POST"])
@@ -882,9 +936,9 @@ def auth_phone():
         if not phone:
             return jsonify({"error": "Phone number is required"}), 400
 
-        phone_clean = "".join(filter(str.isdigit, phone))
-        if len(phone_clean) < 7:
-            return jsonify({"error": "Invalid phone number"}), 400
+        phone_clean = canonical_nanp(phone)
+        if not phone_clean:
+            return jsonify({"error": NANP_ONLY_MSG}), 400
 
         # Rate limiting: limit request frequency to once every 60 seconds
         now = time.time()
@@ -903,20 +957,18 @@ def auth_phone():
 
         # Check if Twilio settings are configured
         is_mock = not all([TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER])
-        
-        # Explicit opt-in validation for mock bypass
-        is_prod = os.environ.get("FLASK_ENV") == "production" or os.environ.get("ENV") == "production" or not is_mock
-        allow_mock = os.environ.get("ALLOW_MOCK_AUTH", "false" if is_prod else "true").lower() == "true"
-        
+        allow_mock = _mock_auth_allowed()
+
         if is_mock:
             if allow_mock:
                 print(f"\n[MOCK OTP] 🔑 Verification code for {phone_clean} is: {otp_code}\n")
             else:
-                print(f"\n[BLOCKED] 🚨 Attempted to use mock auth but ALLOW_MOCK_AUTH is disabled on this environment.\n")
+                print("\n[BLOCKED] 🚨 Twilio is not fully configured, so no code can be sent. "
+                      "For local development set ALLOW_MOCK_AUTH=true in server/.env.\n")
                 return jsonify({"error": "SMS gateway credentials missing."}), 500
         else:
             # Send real SMS verification code via Twilio API
-            to_e164 = f"+{phone_clean}" if phone_clean.startswith("1") else f"+1{phone_clean}"
+            to_e164 = f"+{phone_clean}"
             body = f"♟ ChessNow verification code: {otp_code}"
             try:
                 resp = requests.post(
@@ -931,8 +983,8 @@ def auth_phone():
                 print(f"⚠️  Twilio OTP SMS exception: {se}")
 
         return jsonify({"status": "otp_sent", "phone": phone_clean, "mock": is_mock and allow_mock})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return _server_error()
 
 
 @app.route("/api/auth/verify", methods=["POST"])
@@ -945,7 +997,9 @@ def auth_verify():
         if not phone or not code:
             return jsonify({"error": "Both phone and verification code are required"}), 400
 
-        phone_clean = "".join(filter(str.isdigit, phone))
+        phone_clean = canonical_nanp(phone)
+        if not phone_clean:
+            return jsonify({"error": NANP_ONLY_MSG}), 400
         otp_data = pending_otps.get(phone_clean)
 
         if not otp_data:
@@ -959,13 +1013,8 @@ def auth_verify():
         # Enforce rate limit (max 3 verification attempts)
         otp_data["attempts"] += 1
 
-        # Allow '123456' as a universal mock bypass if mock mode is active
-        is_mock = not all([TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER])
-        is_prod = os.environ.get("FLASK_ENV") == "production" or os.environ.get("ENV") == "production" or not is_mock
-        allow_mock = os.environ.get("ALLOW_MOCK_AUTH", "false" if is_prod else "true").lower() == "true"
-
         expected_code = otp_data["code"]
-        is_valid = (expected_code == code) or (is_mock and allow_mock and code == "123456")
+        is_valid = (expected_code == code) or (_mock_auth_allowed() and code == "123456")
 
         if not is_valid:
             # Let user try again up to the limit
@@ -981,22 +1030,28 @@ def auth_verify():
         pending_otps.pop(phone_clean, None)
 
         token = "token_" + str(uuid.uuid4())
-        # Set session expiration (30 days)
-        session_tokens[token] = {
-            "phone": phone_clean,
-            "expires_at": time.time() + 30 * 24 * 60 * 60
-        }
+        db.session.add(AuthSession(token_hash=_token_hash(token), phone_number=phone_clean,
+                                   expires_at=_utc_now() + timedelta(days=SIGN_IN_DAYS)))
 
         # Ensure user exists in DB
         user = db.session.get(User, phone_clean)
         if not user:
             user = User(phone_number=phone_clean)
             db.session.add(user)
-            db.session.commit()
+        db.session.commit()
 
         return jsonify({"status": "success", "phone": phone_clean, "token": token})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return _server_error()
+
+
+@app.route("/api/auth/signout", methods=["POST"])
+@token_required
+def auth_sign_out():
+    """End this sign-in; other devices stay signed in."""
+    db.session.execute(db.delete(AuthSession).where(AuthSession.token_hash == _token_hash(request.session_token)))
+    db.session.commit()
+    return jsonify({"status": "signed_out"})
 
 
 @app.route("/api/games", methods=["GET"])
@@ -1007,23 +1062,25 @@ def get_user_games():
         if not phone:
             return jsonify({"error": "Phone number is required"}), 400
 
-        phone_clean = "".join(filter(str.isdigit, phone))
+        phone_clean = canonical(phone)
         if phone_clean != request.phone_clean:
             return jsonify({"error": "Access denied to other user's game records"}), 403
 
         user_games = db.session.execute(
             select(Game).filter(
-                Game.user_phone == phone_clean,
+                or_(Game.user_phone == phone_clean, Game.black_phone == phone_clean),
                 Game.source.in_(["voice_bot", "voice_pvp"])
             ).order_by(Game.created_at.desc())
         ).scalars().all()
         
         games_list = []
         for g in user_games:
+            # Names are stored as the challenger sees them, so swap them for the friend.
+            invited = g.source == "voice_pvp" and g.black_phone == phone_clean
             games_list.append({
                 "id": g.id,
-                "white_player": g.white_player,
-                "black_player": g.black_player,
+                "white_player": _friend_name(g, phone_clean) if invited else g.white_player,
+                "black_player": "You" if invited else g.black_player,
                 "white_accuracy": g.white_accuracy,
                 "black_accuracy": g.black_accuracy,
                 "opening": g.opening,
@@ -1032,8 +1089,8 @@ def get_user_games():
                 "created_at": g.created_at.isoformat()
             })
         return jsonify({"games": games_list})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return _server_error()
 
 
 # ── Live Voice Game Helpers ──
@@ -1047,57 +1104,32 @@ def _calculate_elo_change(player_elo, opponent_elo, score, k_factor=32):
     return new_elo_rounded, diff
 
 
-def _update_game_elo(game, result):
-    """Update Elo ratings for user(s) and return rating feedback statement."""
-    if not game or result == "*":
-        return ""
-        
-    user = db.session.get(User, game.user_phone)
-    if not user:
-        return ""
-        
-    user_color = game.player_color or "white"
-    
-    if result == "1-0":
-        user_score = 1.0 if user_color == "white" else 0.0
-    elif result == "0-1":
-        user_score = 0.0 if user_color == "white" else 1.0
-    elif result == "1/2-1/2":
-        user_score = 0.5
+def _apply_ratings(game, result):
+    """Set the new ratings of every human in the game; the caller commits.
+    Returns {phone: (old rating, new rating)}."""
+    white_score = {"1-0": 1.0, "0-1": 0.0, "1/2-1/2": 0.5}[result]
+    if game.source == "voice_pvp":
+        sides = [(game.white_phone, white_score, game.black_phone), (game.black_phone, 1.0 - white_score, game.white_phone)]
+    elif _is_guest(game.user_phone):
+        return {}
     else:
-        return ""
-        
-    if game.source == "voice_bot":
-        opponent_elo = game.bot_elo or 1000
-        old_elo = user.elo or 1000
-        new_elo, diff = _calculate_elo_change(old_elo, opponent_elo, user_score)
-        user.elo = new_elo
-        db.session.commit()
+        phone = game.user_phone
+        sides = [(phone, white_score if _caller_color(game, phone) == "white" else 1.0 - white_score, None)]
 
-        diff_str = f"+{diff}" if diff >= 0 else f"{diff}"
-        return f" Your rating changed by {diff_str} to {new_elo}.{_milestone_msg(old_elo, new_elo)}"
-        
-    elif game.source == "voice_pvp":
-        opponent_phone = game.black_phone if user_color == "white" else game.white_phone
-        opponent = db.session.get(User, opponent_phone) if opponent_phone else None
-        
-        old_elo = user.elo or 1000
-        opp_old_elo = opponent.elo or 1000 if opponent else 1000
-        
-        new_elo, diff = _calculate_elo_change(old_elo, opp_old_elo, user_score)
-        user.elo = new_elo
-        
-        if opponent:
-            opp_score = 1.0 - user_score
-            opp_new_elo, opp_diff = _calculate_elo_change(opp_old_elo, old_elo, opp_score)
-            opponent.elo = opp_new_elo
-            
-        db.session.commit()
+    def rating(phone):
+        user = db.session.get(User, phone) if phone else None
+        return (user.elo if user else None) or 1000
 
-        diff_str = f"+{diff}" if diff >= 0 else f"{diff}"
-        return f" Your rating changed by {diff_str} to {new_elo}.{_milestone_msg(old_elo, new_elo)}"
-
-    return ""
+    changes = {}
+    for phone, score, opponent in sides:
+        old = rating(phone)
+        against = rating(opponent) if opponent else (game.bot_elo or 1000)
+        changes[phone] = (old, _calculate_elo_change(old, against, score)[0])
+    for phone, (_, new) in changes.items():
+        user = db.session.get(User, phone)
+        if user:
+            user.elo = new
+    return changes
 
 
 def _milestone_msg(old_elo, new_elo):
@@ -1196,7 +1228,7 @@ def _square_query_to_speech(board, square):
     return f"{square}: {color_str} {name}"
 
 
-def _game_status_to_speech(board, game):
+def _game_status_to_speech(board, caller_color):
     """Summarize whose turn it is, move number, material count difference, and check status."""
     turn_str = "White to move" if board.turn == chess.WHITE else "Black to move"
     move_num = board.fullmove_number
@@ -1216,7 +1248,6 @@ def _game_status_to_speech(board, game):
     w_mat = sum(len(board.pieces(pt, chess.WHITE)) * val for pt, val in values.items())
     b_mat = sum(len(board.pieces(pt, chess.BLACK)) * val for pt, val in values.items())
     
-    caller_color = game.player_color or "white"
     if caller_color == "white":
         diff = w_mat - b_mat
     else:
@@ -1256,11 +1287,13 @@ def make_twiml_response(xml_content):
 def _twilio_request_is_valid():
     """Verify the X-Twilio-Signature header against the request Twilio actually sent.
 
-    Returns True (skips verification) if TWILIO_AUTH_TOKEN isn't configured — a startup
-    warning already flags that case so it isn't a silent gap.
+    Without TWILIO_AUTH_TOKEN nothing can be verified, so every request is refused
+    unless local development has opted out (see _unsigned_twilio_allowed).
     """
-    if app.config.get("TESTING") or not TWILIO_AUTH_TOKEN:
+    if app.config.get("TESTING") or _unsigned_twilio_allowed():
         return True
+    if not TWILIO_AUTH_TOKEN:
+        return False
 
     validator = RequestValidator(TWILIO_AUTH_TOKEN)
     signature = request.headers.get("X-Twilio-Signature", "")
@@ -1282,6 +1315,77 @@ def twilio_webhook(view_func):
             return make_twiml_response("<Reject/>"), 403
         return view_func(*args, **kwargs)
     return wrapper
+
+
+def voice_caller(view_func):
+    """Let in Twilio, or someone signed in on the website, and settle who is calling.
+
+    Sets request.caller_phone and request.call_sid. Views must use those and never the
+    form's From or CallSid: a web page can put any number there.
+    """
+    @wraps(view_func)
+    def logged(*args, **kwargs):
+        started, request.turn_result = time.monotonic(), "other"
+        try:
+            return view_func(*args, **kwargs)
+        except Exception:
+            app.logger.exception("Voice request %r failed", request.path)
+            request.turn_result = "error"
+            return _apologise()
+        finally:
+            _log_turn(started)
+
+    @wraps(view_func)
+    def wrapper(*args, **kwargs):
+        if hasattr(request, "caller_phone"):  # one voice view calling another
+            return view_func(*args, **kwargs)
+        header = request.headers.get("Authorization", "")
+        request.is_web_call = header.startswith("Bearer ")
+        if request.is_web_call:
+            phone_clean = get_phone_for_token(header[len("Bearer "):].strip())
+            if not phone_clean:
+                return jsonify({"error": "Please sign in again."}), 401
+            request.caller_phone, request.call_sid = phone_clean, _web_call_id(phone_clean)
+            response = app.make_response(logged(*args, **kwargs))
+            response.headers["X-Call-Id"] = request.call_sid
+            response.headers["Access-Control-Expose-Headers"] = "X-Call-Id"
+            return response
+        request.call_sid = request.values.get("CallSid", "")
+        request.caller_phone = _caller_key(request.values.get("From", ""), request.call_sid)
+        return twilio_webhook(logged)(*args, **kwargs)
+    return wrapper
+
+
+def _apologise():
+    """The reply when the server fails. An error page would make Twilio drop the call."""
+    failures = request.args.get("failed", 0, type=int) + 1
+    if failures >= 3:
+        return make_twiml_response("<Say>Sorry, something is wrong on my side. "
+                                   "Please call back a little later. Goodbye.</Say><Hangup/>")
+    back = "/api/voice/practice" if request.path.startswith("/api/voice/practice") else "/api/voice"
+    return make_twiml_response("<Say>Sorry, something went wrong on my side. Let me check the board.</Say>"
+                               f"<Redirect>{back}?failed={failures}</Redirect>")
+
+
+def _caller_key(from_number, call_sid):
+    """The player a phone call belongs to. A hidden number gets a guest for this call only,
+    otherwise all hidden callers would share one player and one game."""
+    if is_hidden(from_number):
+        return "guest_" + hashlib.sha256(call_sid.encode()).hexdigest()[:20]
+    return canonical(from_number)
+
+
+def _is_guest(phone_clean):
+    return phone_clean.startswith("guest_")
+
+
+def _web_call_id(phone_clean):
+    """The web call this request belongs to: the number we gave the page, if it is theirs."""
+    sent = request.values.get("CallId", "")
+    if sent and db.session.execute(select(CallLog.id).filter_by(
+            call_sid=sent, phone_number=phone_clean, call_type="web")).first():
+        return sent
+    return f"web_{uuid.uuid4()}"
 
 
 # ── Media-stream connection tokens ──
@@ -1330,22 +1434,16 @@ def send_challenge_invite_sms(opponent_phone: str, challenger_phone: str):
 
     opponent = db.session.get(User, opponent_phone)
     if opponent and opponent.sms_opt_out:
-        print(f"ℹ️  Challenge invite SMS suppressed — {opponent_phone[-4:]} opted out.")
+        print("ℹ️  Challenge invite SMS suppressed: the player opted out.")
         return
 
-    digits_only = "".join(filter(str.isdigit, opponent_phone))
-    if len(digits_only) == 10:
-        digits_only = "1" + digits_only
-    to_e164 = f"+{digits_only}"
-
-    ch_digits = "".join(filter(str.isdigit, challenger_phone))
-    if len(ch_digits) == 10:
-        ch_digits = "1" + ch_digits
-    challenger_display = f"+{ch_digits}"
+    # Stored keys already include the country code.
+    to_e164 = f"+{opponent_phone}"
+    challenger_display = f"+{challenger_phone}"
 
     body = (
         f"♟ ChessNow: your friend at {challenger_display} challenged you to voice chess! "
-        f"Call {TWILIO_PHONE_NUMBER} from any phone to play — no app or account needed. "
+        f"Call {TWILIO_PHONE_NUMBER} from this phone to play — no app or account needed. "
         f"Reply STOP to opt out."
     )
 
@@ -1379,21 +1477,21 @@ def send_postgame_sms(to_phone: str, game_id: str, result_speech: str, move_coun
     Runs in a background thread so it never blocks the TwiML response.
     Silently skips if Twilio credentials are not configured.
     """
+    if _is_guest(to_phone):
+        return
     if not all([TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER]):
         print("⚠️  Post-game SMS skipped — Twilio credentials incomplete.")
         return
 
-    # Normalise to E.164 (+1XXXXXXXXXX)
-    digits_only = "".join(filter(str.isdigit, to_phone))
-    if len(digits_only) == 10:
-        digits_only = "1" + digits_only
-    to_e164 = f"+{digits_only}"
+    to_e164 = f"+{to_phone}"  # stored keys already include the country code
 
-    # Current rating (updated by _update_game_elo just before this is called).
-    # to_phone is game.user_phone (the User PK); digits_only covers callers passed raw.
+    # Current rating (already updated by _finish_game).
     rating_line = ""
     try:
-        user = db.session.get(User, to_phone) or db.session.get(User, digits_only)
+        user = db.session.get(User, to_phone)
+        if user and user.sms_opt_out:
+            print("ℹ️  Post-game SMS suppressed: the player opted out.")
+            return
         if user and user.elo:
             rating_line = f" Rating: {user.elo}."
     except Exception:
@@ -1461,73 +1559,35 @@ def decode_mulaw_to_wav(mulaw_bytes):
     return wav_io
 
 
-def generate_bot_commentary(bot_elo, player_move, bot_move, evaluation_details="", commentary_style="formal"):
-    """
-    Calls the Gemini API using requests to generate a personalized spoken comment from Thara,
-    reacting in character to the latest chess moves and evaluation.
-    """
-    if not GEMINI_API_KEY or commentary_style == "minimal":
+def _thara_comment(board, style):
+    """Her comment on the caller's last move, after she has answered it. May be empty."""
+    if style == "minimal":
         return ""
-        
-    persona_name = "Thara"
-    persona_desc = (
-        f"You are Thara, a professional, focused, and formal chess companion. "
-        f"You have an ELO rating of {bot_elo}. You speak clearly, politely, and formally. "
-        f"Avoid any trash talk or distracting personality traits. Focus on the move notation "
-        f"and formal, brief chess advice or evaluation comments."
-    )
-
-    move_context = f"The human player played '{player_move}'." if player_move else "This is the start of the game."
-    bot_context = f"You responded by playing '{bot_move}'."
-    eval_context = f"Stockfish evaluations about this position: '{evaluation_details}'." if evaluation_details else ""
-    
-    prompt = f"""
-System Instructions:
-{persona_desc}
-
-Rule Constraints:
-1. Speak as {persona_name}.
-2. React naturally to the current moves and board state.
-3. Keep the response under 22 words.
-4. Output ONLY your spoken dialogue. No tags, no comments, no 'Thara:' prefix. Just the quote.
-
-Context:
-- {move_context}
-- {bot_context}
-- {eval_context}
-"""
-
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-    payload = {
-        "contents": [{
-            "parts": [{
-                "text": prompt
-            }]
-        }],
-        "generationConfig": {
-            "maxOutputTokens": 60,
-            "temperature": 0.7
-        }
-    }
-    
+    path = find_stockfish()
+    if not path:
+        return ""
     try:
-        resp = requests.post(url, json=payload, timeout=4)
-        if resp.status_code == 200:
-            resp_data = resp.json()
-            candidates = resp_data.get("candidates", [])
-            if candidates:
-                text = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
-                if text.startswith('"') and text.endswith('"'):
-                    text = text[1:-1]
-                elif text.startswith("'") and text.endswith("'"):
-                    text = text[1:-1]
-                return _xml_escape(text)
-        else:
-            print(f"⚠️ Gemini API error {resp.status_code}: {resp.text[:200]}")
+        with chess.engine.SimpleEngine.popen_uci(path) as engine:
+            return commentary.comment(engine, board)
+    except Exception as e:  # a comment is never worth losing the call
+        print(f"⚠️ Comment failed: {type(e).__name__}: {e}")
+        return ""
+
+
+def _explain_last_move(board):
+    """Stockfish's verdict on the caller's last move, for "why?" and "explain my last move"."""
+    if len(board.move_stack) < 2:
+        return "You haven't made a move yet."
+    path = find_stockfish()
+    try:
+        if not path:
+            raise FileNotFoundError("no Stockfish")
+        with chess.engine.SimpleEngine.popen_uci(path) as engine:
+            facts = commentary.find_facts(engine, board)
     except Exception as e:
-        print(f"⚠️ Gemini API exception: {e}")
-        
-    return ""
+        print(f"⚠️ Explanation failed: {type(e).__name__}: {e}")
+        return "Sorry, I can't look at that move right now."
+    return commentary.prewritten(facts) or "That was a reasonable move."
 
 
 def get_call_phone(call_sid):
@@ -1679,82 +1739,167 @@ def _board_from_pgn(pgn_text):
     return board
 
 
-def _save_pgn(game, board):
-    """Rebuild PGN from the board's move stack and persist it to the game row."""
+PVP_CHALLENGE_EXPIRY_HOURS = 24  # a friend game that has not started closes after this, unrated
+LIVE_GAME_IDLE_HOURS = 6         # a quiet game against Thara closes after this, unrated
+FRIEND_MOVE_DAYS = 3             # in a started friend game, a player who takes longer than this loses
+FRIEND_TIME_CONTROL = f"1/{FRIEND_MOVE_DAYS * 86400}"  # PGN header of games played under that rule
+
+
+def _pgn_headers(pgn_text):
+    return chess.pgn.read_headers(io.StringIO(pgn_text or "")) or {}
+
+
+def _has_started(board):
+    """A friend game counts once both players have moved."""
+    return len(board.move_stack) >= 2
+
+
+def _caller_color(game, phone_clean):
+    return "black" if phone_clean == game.black_phone else "white"
+
+
+def _friend_name(game, phone_clean):
+    """How the other player in a friend game is announced to this one."""
+    other = game.black_phone if _caller_color(game, phone_clean) == "white" else game.white_phone
+    return f"Player {other[-4:]}" if other else "your opponent"
+
+
+def _save_pgn(game, board, result="*", termination=None):
+    """Rebuild the PGN from the board's move stack. The caller commits."""
     pgn_game = chess.pgn.Game()
     pgn_game.setup(chess.Board())
+    pgn_game.headers["Result"] = result
+    if game.source == "voice_pvp":
+        time_control = _pgn_headers(game.pgn).get("TimeControl")
+        if _has_started(board) and not _has_started(_board_from_pgn(game.pgn)):
+            time_control = FRIEND_TIME_CONTROL
+        if time_control:
+            pgn_game.headers["TimeControl"] = time_control
+        if termination:
+            pgn_game.headers["Termination"] = termination
     node = pgn_game
     for m in board.move_stack:
         node = node.add_variation(m)
     game.pgn = str(pgn_game)
     game.last_activity_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+# Every read-then-write of a friend game, and every choice or creation of a live game,
+# happens under this one lock, so two callers can never act on the same game at once.
+# It is only held for a few short queries: never while an engine runs or the network is
+# used. It works because the server is a single process with threads. With several worker
+# processes this must become a database lock (e.g. SELECT ... FOR UPDATE on Postgres).
+_live_games_lock = threading.RLock()
+_live_games_depth = 0  # how often the current holder has entered; guarded by the lock
+
+
+@contextmanager
+def _live_games():
+    global _live_games_depth
+    with _live_games_lock:
+        if _live_games_depth == 0:
+            db.session.rollback()  # read every row fresh; a nested entry must keep unsaved work
+        _live_games_depth += 1
+        try:
+            yield
+        except Exception:
+            db.session.rollback()
+            raise
+        finally:
+            _live_games_depth -= 1
+
+
+def _tell_only(game, *phones):
+    """These players know that the game ended; the others hear it on their next call."""
+    game.white_acknowledged = game.white_phone in phones
+    game.black_acknowledged = game.black_phone in phones
+
+
+def _abort_game(game, *told):
+    """Close a game without a result or rating change. The caller commits."""
+    game.result = "aborted"
+    _clear_pending(game)
+    _tell_only(game, *told)
+
+
+def _finish_game(game, board, result, termination, phone_clean=None):
+    """End a rated game: moves, result and all ratings in one commit, and only once.
+
+    `phone_clean` is the player who hears it now. Returns their rating change as speech,
+    or None if another request had already ended the game.
+    """
+    with _live_games():
+        db.session.refresh(game)
+        if game.result != "*":
+            return None
+        _save_pgn(game, board, result, termination)
+        game.result = result
+        game.draw_offered_by = None
+        _clear_pending(game)
+        _tell_only(game, phone_clean)
+        changes = _apply_ratings(game, result)
+        db.session.commit()
+    if phone_clean not in changes:
+        return ""
+    old, new = changes[phone_clean]
+    return f" Your rating changed by {new - old:+d} to {new}.{_milestone_msg(old, new)}"
+
+
+def _close_if_quiet(game):
+    """Close a live game that nobody has moved in for too long. True if it is closed."""
+    quiet = datetime.now(timezone.utc).replace(tzinfo=None) - (game.last_activity_at or game.created_at)
+    if game.source == "voice_bot":
+        if quiet > timedelta(hours=LIVE_GAME_IDLE_HOURS):
+            _abort_game(game)
+    else:
+        board = _board_from_pgn(game.pgn)
+        if board.is_game_over():  # saved by an older version that stopped before the result
+            _finish_game(game, board, board.result(), "normal")
+        elif not _has_started(board):
+            if quiet > timedelta(hours=PVP_CHALLENGE_EXPIRY_HOURS):
+                _abort_game(game)
+        elif quiet > timedelta(days=FRIEND_MOVE_DAYS):
+            if _pgn_headers(game.pgn).get("TimeControl") == FRIEND_TIME_CONTROL:
+                _finish_game(game, board, "0-1" if board.turn == chess.WHITE else "1-0", "time forfeit")
+            else:
+                _abort_game(game)  # its players were never told about a limit
+    if game.result == "*":
+        return False
     db.session.commit()
+    return True
 
 
-PVP_CHALLENGE_EXPIRY_HOURS = 24  # a pvp challenge nobody has answered gets auto-aborted after this
-LIVE_GAME_IDLE_HOURS = 6         # a game already in progress that's gone quiet gets auto-aborted after this
-
-# Guards the classic check-then-insert race: two near-simultaneous requests from the
-# same phone could both see "no active game" and each create their own Game row.
-# A per-phone lock is correct for this single-process `threaded=True` Flask deployment
-# against SQLite — if this ever moves to multiple worker processes, this needs to become
-# a DB-level constraint (e.g. SELECT ... FOR UPDATE on Postgres) instead.
-#
-# Bounded as an LRU: each unique caller leaves a Lock behind forever otherwise. Evicting
-# the least-recently-used entry once we're over the cap is safe here — a thread already
-# holding a Lock object keeps its reference even if the dict entry is dropped, so at worst
-# a fresh concurrent caller for that same (long-idle) phone briefly gets a new Lock instead
-# of contending on the old one, which only matters once the cap is actually being hit.
-_ACTIVE_GAME_LOCKS_MAX = 10000
-_active_game_locks = OrderedDict()
-_active_game_locks_guard = threading.Lock()
-
-
-def _lock_for_phone(phone_clean):
-    with _active_game_locks_guard:
-        lock = _active_game_locks.get(phone_clean)
-        if lock is None:
-            lock = threading.Lock()
-            if len(_active_game_locks) >= _ACTIVE_GAME_LOCKS_MAX:
-                _active_game_locks.popitem(last=False)
-            _active_game_locks[phone_clean] = lock
-        else:
-            _active_game_locks.move_to_end(phone_clean)
-        return lock
+def _open_live_games(phone_clean):
+    """This player's unfinished voice games, newest first."""
+    with _live_games():
+        games = db.session.execute(
+            select(Game).filter(
+                Game.result == "*",
+                Game.source.in_(["voice_bot", "voice_pvp"]),
+                or_(Game.white_phone == phone_clean, Game.black_phone == phone_clean)
+            ).order_by(Game.created_at.desc())
+        ).scalars().all()
+        return [game for game in games if not _close_if_quiet(game)]
 
 
 def find_active_live_game(phone_clean):
     """Find the caller's in-progress voice game (bot or phone-vs-phone), regardless of color."""
-    game = db.session.execute(
-        select(Game).filter(
-            Game.result == "*",
-            Game.source.in_(["voice_bot", "voice_pvp"]),
-            or_(Game.white_phone == phone_clean, Game.black_phone == phone_clean)
-        ).order_by(Game.created_at.desc())
-    ).scalars().first()
+    games = _open_live_games(phone_clean)
+    return games[0] if games else None
 
-    if not game:
-        return None
 
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-
-    # A pvp challenge that never got a single move played and has sat past the expiry
-    # window is dead weight — abort it so the challenger isn't stuck unable to start over.
-    if game.source == "voice_pvp" and not game.pgn:
-        if now - game.created_at > timedelta(hours=PVP_CHALLENGE_EXPIRY_HOURS):
-            game.result = "aborted"
-            db.session.commit()
-            return None
-    else:
-        # A game (bot or pvp) that already has moves but has gone quiet for too long —
-        # nobody called back in — also needs closing out, not just never-started challenges.
-        last_seen = game.last_activity_at or game.created_at
-        if now - last_seen > timedelta(hours=LIVE_GAME_IDLE_HOURS):
-            game.result = "aborted"
-            db.session.commit()
-            return None
-
-    return game
+def _games_played(phone_clean):
+    """Games this caller has had. An unanswered challenge does not count."""
+    own = db.session.execute(
+        select(func.count(Game.id)).filter(Game.user_phone == phone_clean, Game.source != "voice_pvp")
+    ).scalar() or 0
+    friend_pgns = db.session.execute(
+        select(Game.pgn).filter(
+            Game.source == "voice_pvp",
+            or_(Game.white_phone == phone_clean, Game.black_phone == phone_clean))
+    ).scalars()
+    # "1. e4 e5": both players have moved
+    return own + sum(1 for pgn in friend_pgns if re.search(r"(?m)^1\. \S+ [a-zA-Z]", pgn or ""))
 
 
 # ── Twilio Telephony Webhook ──
@@ -1765,92 +1910,89 @@ def voice_challenge():
     """Start a live phone-vs-phone game: caller plays White, opponent plays Black."""
     try:
         data = request.json or {}
-        phone_clean = "".join(filter(str.isdigit, data.get("phone", "")))
-        opponent_clean = "".join(filter(str.isdigit, data.get("opponent_phone", "")))
+        phone_clean = canonical(data.get("phone", ""))
+        opponent_raw = data.get("opponent_phone", "")
+        opponent_clean = canonical_nanp(opponent_raw)
         if phone_clean != request.phone_clean:
             return jsonify({"error": "Unauthorized user phone"}), 403
             
-        if not phone_clean or not opponent_clean:
+        if not phone_clean or not opponent_raw:
             return jsonify({"error": "Both phone and opponent_phone are required"}), 400
+        if not opponent_clean:
+            return jsonify({"error": NANP_ONLY_MSG}), 400
         if phone_clean == opponent_clean:
             return jsonify({"error": "Cannot challenge yourself"}), 400
 
-        for p in (phone_clean, opponent_clean):
-            if not db.session.get(User, p):
-                db.session.add(User(phone_number=p))
-        db.session.commit()
+        with _live_games():
+            mine = _open_live_games(phone_clean)
+            theirs = _open_live_games(opponent_clean)
+            started = {g.id for g in mine + theirs
+                       if g.source == "voice_pvp" and _has_started(_board_from_pgn(g.pgn))}
+            if any(g.id in started for g in mine):
+                return jsonify({"error": "Finish your current friend game first."}), 409
+            if any(g.id in started or (g.source == "voice_bot" and _board_from_pgn(g.pgn).move_stack) for g in theirs):
+                return jsonify({"error": "Your friend is in the middle of a game. Try again later."}), 409
 
-        with _lock_for_phone(phone_clean):
-            # End any of the caller's existing in-progress voice games first
-            stale = find_active_live_game(phone_clean)
-            if stale:
-                stale.result = "aborted"
-                db.session.commit()
+            for p in (phone_clean, opponent_clean):
+                if not db.session.get(User, p):
+                    db.session.add(User(phone_number=p))
 
-        invite_recently_sent = False
-        with _lock_for_phone(opponent_clean):
-            # End any of the invitee's existing in-progress voice games as well
-            stale_opp = find_active_live_game(opponent_clean)
-            if stale_opp:
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            invite_recently_sent = False
+            for old in {g.id: g for g in mine + theirs}.values():
+                same_pair = {old.white_phone, old.black_phone} == {phone_clean, opponent_clean}
                 # Re-challenging the same friend within the hour must not re-text them
-                if (stale_opp.source == "voice_pvp" and stale_opp.white_phone == phone_clean
-                        and stale_opp.pgn == "" and stale_opp.created_at
-                        and (datetime.now(timezone.utc).replace(tzinfo=None) - stale_opp.created_at) < timedelta(hours=1)):
+                if same_pair and old.white_phone == phone_clean and now - old.created_at < timedelta(hours=1):
                     invite_recently_sent = True
-                stale_opp.result = "aborted"
-                db.session.commit()
+                _abort_game(old, *((phone_clean, opponent_clean) if same_pair else (phone_clean,)))
 
-        game = Game(
-            id=str(uuid.uuid4()),
-            user_phone=phone_clean,
-            white_phone=phone_clean,
-            black_phone=opponent_clean,
-            source="voice_pvp",
-            white_player="You",
-            black_player=f"Player {opponent_clean[-4:]}",
-            pgn="",
-            result="*",
-            last_activity_at=datetime.now(timezone.utc).replace(tzinfo=None)
-        )
-        db.session.add(game)
-        db.session.commit()
+            game = Game(
+                id=str(uuid.uuid4()),
+                user_phone=phone_clean,
+                white_phone=phone_clean,
+                black_phone=opponent_clean,
+                source="voice_pvp",
+                white_player="You",
+                black_player=f"Player {opponent_clean[-4:]}",
+                pgn="",
+                result="*",
+                last_activity_at=now
+            )
+            db.session.add(game)
+            db.session.commit()
 
         # The referral loop: tell the challenged friend how to play (one SMS per challenge)
         if not invite_recently_sent:
             send_challenge_invite_sms(opponent_clean, phone_clean)
 
         return jsonify({"status": "success", "game_id": game.id})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return _server_error()
 
 
 @app.route("/api/voice/pending_challenges", methods=["GET"])
 @token_required
 def voice_pending_challenges():
-    """List incoming pvp challenges (nobody has moved yet) waiting on this phone."""
+    """List incoming pvp challenges this player has not answered with a move yet."""
     try:
-        phone_clean = "".join(filter(str.isdigit, request.args.get("phone", "")))
+        phone_clean = canonical(request.args.get("phone", ""))
         if phone_clean != request.phone_clean:
             return jsonify({"error": "Unauthorized user phone"}), 403
             
         if not phone_clean:
             return jsonify({"error": "Phone number is required"}), 400
 
-        games = db.session.execute(
-            select(Game).filter(
-                Game.result == "*",
-                Game.source == "voice_pvp",
-                Game.black_phone == phone_clean,
-                Game.pgn == ""
-            ).order_by(Game.created_at.desc())
-        ).scalars().all()
+        games = [
+            g for g in _open_live_games(phone_clean)
+            if g.source == "voice_pvp" and g.black_phone == phone_clean and not _has_started(_board_from_pgn(g.pgn))
+        ]
 
         return jsonify({"challenges": [
             {"game_id": g.id, "from_phone": g.white_phone, "created_at": g.created_at.isoformat()}
             for g in games
         ]})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return _server_error()
 
 
 @app.route("/api/voice/decline_challenge", methods=["POST"])
@@ -1860,104 +2002,460 @@ def voice_decline_challenge():
     try:
         data = request.json or {}
         game_id = data.get("game_id", "")
-        phone_clean = "".join(filter(str.isdigit, data.get("phone", "")))
+        phone_clean = canonical(data.get("phone", ""))
         if phone_clean != request.phone_clean:
             return jsonify({"error": "Unauthorized user phone"}), 403
             
-        game = db.session.get(Game, game_id)
-        if not game or game.black_phone != phone_clean or game.result != "*":
-            return jsonify({"error": "Challenge not found"}), 404
-        game.result = "aborted"
-        db.session.commit()
+        with _live_games():
+            game = db.session.get(Game, game_id)
+            if not game or game.source != "voice_pvp" or game.black_phone != phone_clean or game.result != "*":
+                return jsonify({"error": "Challenge not found"}), 404
+            if _has_started(_board_from_pgn(game.pgn)):
+                return jsonify({"error": "This game has already started."}), 409
+            _abort_game(game, phone_clean)
+            db.session.commit()
         return jsonify({"status": "success"})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return _server_error()
 
 
-def _finalize_pvp_game_acknowledgment(game, active_phone):
-    """Mark the active player as acknowledged and the opponent as unacknowledged when a PvP game ends."""
+def _ask_to_play(speech, question="Would you like to play another game?"):
+    """Say how things ended, then ask what is next."""
+    if _library:
+        question = question.rstrip("?") + ", or try a puzzle?"
+    return _menu_prompt(f"{speech} {question}", after="game")
+
+
+def _end_game_for_caller(game, board, result, termination, phone_clean, speech, summary):
+    """Finish the game, text this caller the recap and tell them. `summary` is for the text."""
+    rating_change = _finish_game(game, board, result, termination, phone_clean)
+    if rating_change is None:  # e.g. a double click: the first request told and texted them
+        return _ask_to_play("This game is over.")
+    send_postgame_sms(phone_clean, game.id, summary, len(board.move_stack))
     if game.source == "voice_pvp":
-        if active_phone == game.white_phone:
-            game.white_acknowledged = True
-            game.black_acknowledged = False
-        else:
-            game.black_acknowledged = True
-            game.white_acknowledged = False
+        return _ask_to_play(speech + rating_change, "Would you like to play a game against me, Thara?")
+    return _ask_to_play(speech + rating_change)
 
 
-def make_twiml_game_over_response(board, game, prefix=""):
-    res = board.result()
+def make_twiml_game_over_response(board, game, phone_clean, prefix=""):
+    """The last move ended the game on the board. Finish it and tell this caller."""
+    result = board.result()
     if board.is_checkmate():
-        if board.turn == chess.WHITE:
-            winner = "Black"
-        else:
-            winner = "White"
-        
-        user_color = game.player_color or "white"
-        if winner.lower() == user_color:
-            result_speech = "Checkmate. Congratulations! You win."
-        else:
-            result_speech = "Checkmate. Good game, well played. I win."
-    elif board.is_stalemate():
-        result_speech = "Stalemate. The game is a draw. Good game, well played."
+        won = result == ("1-0" if _caller_color(game, phone_clean) == "white" else "0-1")
+        speech = "Checkmate. " + ("Congratulations! You win." if won else "Good game, well played. I win.")
+        summary = f"You {'won' if won else 'lost'} by checkmate."
     else:
-        result_speech = "The game has ended in a draw. Good game, well played."
+        speech = ("Stalemate. The game is a draw." if board.is_stalemate() else "The game has ended in a draw.") + " Good game, well played."
+        summary = "Your game was a draw."
+    return _end_game_for_caller(game, board, result, "normal", phone_clean, f"{prefix} {speech}".strip(), summary)
 
-    if prefix:
-        result_speech = f"{prefix} {result_speech}"
 
-    # Calculate and apply Elo updates statefully
-    elo_msg = _update_game_elo(game, res)
-    result_speech = f"{result_speech}{elo_msg}"
+# ── Thara: how strong she plays and when she takes a draw ──
 
-    # Fire post-game SMS recap to the caller (non-blocking)
-    caller_phone = game.user_phone or ""
-    move_count = len(board.move_stack)
-    # Build a clean result summary for the SMS (strip Elo message which has spoken format)
-    sms_result = result_speech.split(".")[0] + "." if "." in result_speech else result_speech
-    send_postgame_sms(caller_phone, game.id, sms_result, move_count)
+STOCKFISH_MIN_ELO = 1320  # the weakest level Stockfish offers itself
+THARA_MIN_RATING, THARA_MAX_RATING = 600, 3190
+THARA_DRAW_MIN_MOVES = 20      # by each side, before she considers a draw
+THARA_DRAW_MAX_ADVANTAGE = 50  # centipawns; if she is further ahead she plays on
+MATE_CP = 10000
 
-    twiml = f"""
-    <Say>{_xml_escape(result_speech)} Would you like to play another game?</Say>
-    <Gather input="dtmf speech" numDigits="1" action="/api/voice/play_again" timeout="5" speechTimeout="auto">
-        <Say>Say yes or press 1 to play again, or say no or hang up to end the call.</Say>
-    </Gather>
-    <Say>Thank you for playing ChessNow. Goodbye.</Say>
-    <Hangup/>
+
+def _thara_move(engine, board, rating):
+    """The move Thara plays at this rating."""
+    if chess.popcount(board.occupied_co[not board.turn]) == 1:
+        # Against a bare king, weakened play cannot even mate with an extra queen.
+        return engine.play(board, chess.engine.Limit(depth=12)).move
+    if rating < STOCKFISH_MIN_ELO:
+        return _weak_move(engine, board, rating)
+    try:
+        engine.configure({"UCI_LimitStrength": True, "UCI_Elo": min(rating, THARA_MAX_RATING)})
+    except chess.engine.EngineError as e:  # an older Stockfish with other limits: still make a move
+        print(f"⚠️ Stockfish strength setting failed: {e}")
+    return engine.play(board, chess.engine.Limit(time=0.15)).move
+
+
+def _think(board, rating):
+    """Thara's move, or None if the engine cannot be used. Starting it can fail once in a while."""
+    path = find_stockfish()
+    if not path:
+        print("Stockfish backend not found")
+        return None
+    for _ in range(2):
+        try:
+            with chess.engine.SimpleEngine.popen_uci(path) as engine:
+                return _thara_move(engine, board, rating)
+        except Exception as e:
+            print(f"Stockfish engine error: {e}")
+    return None
+
+
+def _still_at(game, board):
+    """Whether the game is open and still in this position. Needs the live-games lock; use it
+    before saving a move to a Thara game, which another request may have changed meanwhile."""
+    db.session.refresh(game)
+    return game.result == "*" and _board_from_pgn(game.pgn).move_stack == board.move_stack
+
+
+def _weak_move(engine, board, rating):
+    """Misjudge every legal move by a random error and play the one that then looks best.
+
+    The spread was fitted in engine games: it gives 1200, 1000 and 800 about the right
+    distance from Stockfish's own 1320. The depth is fixed so that strength does not
+    depend on how fast the server is.
     """
-    return make_twiml_response(twiml)
+    spread = 135 + 0.2 * (STOCKFISH_MIN_ELO - rating)
+    lines = engine.analyse(board, chess.engine.Limit(depth=4), multipv=board.legal_moves.count())
 
+    def looks(line):
+        score = line["score"].relative.score(mate_score=MATE_CP)
+        return max(-1000, min(1000, score)) + random.gauss(0, spread), score
+
+    return max(lines, key=looks)["pv"][0]
+
+
+def _thara_takes_draw(board, thara_color):
+    """Whether Thara is at most slightly better. Without an engine she plays on."""
+    path = find_stockfish()
+    if not path:
+        return False
+    try:
+        with chess.engine.SimpleEngine.popen_uci(path) as engine:
+            info = engine.analyse(board, chess.engine.Limit(time=0.2))
+        return info["score"].pov(thara_color).score(mate_score=MATE_CP) <= THARA_DRAW_MAX_ADVANTAGE
+    except Exception as e:
+        print(f"Draw evaluation error: {e}")
+        return False
+
+
+def _offer_thara_a_draw(game, board, phone_clean):
+    """Answer a draw offer. The engine runs first, without the live-games lock."""
+    accepted, reply = False, "No, thank you. I'd like to play on."
+    if board.can_claim_draw():  # by repetition or the fifty-move rule, also with the next move
+        accepted = True
+    elif game.draw_offered_by:
+        reply = "I'd still like to play on."
+    elif len(board.move_stack) < 2 * THARA_DRAW_MIN_MOVES:
+        reply = "It's a bit early for a draw. Let's play on."
+    else:
+        thara_color = chess.BLACK if _caller_color(game, phone_clean) == "white" else chess.WHITE
+        accepted = _thara_takes_draw(board, thara_color)
+
+    with _live_games():
+        db.session.refresh(game)
+        if game.result != "*":
+            return _ask_to_play("This game is over.")
+        if _board_from_pgn(game.pgn).move_stack != board.move_stack:
+            return make_twiml_response("<Redirect>/api/voice</Redirect>")  # a move came in between
+        if accepted:
+            return _end_game_for_caller(game, board, "1/2-1/2", "agreement", phone_clean,
+                                        "Draw agreed. The game is over.", "You agreed a draw.")
+        game.draw_offered_by = phone_clean  # remembers that she said no in this position
+        db.session.commit()
+    return make_twiml_response(f"<Say>{_xml_escape(reply)}</Say><Redirect>/api/voice</Redirect>")
+
+
+# ── Friend games: what each player hears ──
+#
+# Friend-game prompts carry `heard=PLY.OFFER.POLLS` in their URLs: the position the caller
+# was told about, whether an open draw offer was read to them, and how many silent checks
+# have passed. A key press that was meant for an older position is then never acted on.
+
+Heard = namedtuple("Heard", "ply offer polls")
+FRIEND_POLL_SECONDS = 5
+FRIEND_REMINDER_POLLS = 6     # speak about every 30 seconds
+FRIEND_WAIT_POLLS = 36        # hang up after about 3 minutes of waiting for the friend
+FRIEND_THINK_POLLS = 120      # ... or about 10 minutes of silence on your own turn
+
+
+def _heard():
+    match = re.fullmatch(r"(\d{1,4})\.([01])\.(\d{1,4})", request.args.get("heard", ""))
+    return Heard(*map(int, match.groups())) if match else None
+
+
+def _offer_from_friend(game, phone_clean):
+    return bool(game.draw_offered_by) and game.draw_offered_by != phone_clean
+
+
+def _heard_query(game, board, phone_clean, offer=False, polls=0):
+    """The `?heard=` part of the next URL; empty in games against Thara."""
+    if game.source != "voice_pvp":
+        return ""
+    heard = _heard()
+    told = _offer_from_friend(game, phone_clean) and (offer or bool(heard and heard.offer))
+    return f"?heard={len(board.move_stack)}.{int(told)}.{polls}"
+
+
+def _friend_say(game, board, phone_clean, message=""):
+    """Say `message`, then go on to the friend game's prompt."""
+    say = f"<Say>{_xml_escape(message)}</Say>" if message else ""
+    return make_twiml_response(f"{say}<Redirect>/api/voice{_heard_query(game, board, phone_clean)}</Redirect>")
+
+
+def _friend_prompt(game, phone_clean, news=""):
+    """The prompt of a friend game, for whichever player is calling. Needs the live-games lock."""
+    board = _board_from_pgn(game.pgn)
+    ply = len(board.move_stack)
+    color = _caller_color(game, phone_clean)
+    friend = _friend_name(game, phone_clean)
+    my_turn = (board.turn == chess.WHITE) == (color == "white")
+    heard = _heard()
+
+    if my_turn:
+        question = _pending_prompt(game, board, phone_clean)
+        if question:
+            return _friend_say(game, board, phone_clean, news) if news else make_twiml_response(question)
+
+    offer = _offer_from_friend(game, phone_clean)
+    new_offer = offer and not (heard and heard.offer)
+    offer_line = (f"{friend} offers a draw. To accept, say: accept the draw, or press 2. "
+                  "If you play on, you decline.")
+    polls = heard.polls if heard and heard.ply == ply and not news else 0
+    said = []
+
+    if polls:  # the caller has been silent since the last prompt
+        if new_offer:
+            said = [offer_line]
+        elif polls >= (FRIEND_THINK_POLLS if my_turn else FRIEND_WAIT_POLLS):
+            why = "I haven't heard a move." if my_turn else f"{friend} has not moved yet."
+            return make_twiml_response(
+                f"<Say>{why} Your game is saved. Call back within {_friend_time_left(board)}. Goodbye.</Say><Hangup/>")
+        elif polls % FRIEND_REMINDER_POLLS == 0:
+            said = ["It is still your turn." if my_turn else "Still waiting."]
+    else:
+        if news:
+            said.append(news)
+        first_move = ply < (1 if color == "white" else 2)
+        if first_move and heard is None:
+            said.append("Welcome to ChessNow!")
+            said.append(f"You are playing White against {friend}." if color == "white"
+                        else f"{friend} challenged you to a game. You are playing Black.")
+            if _games_played(phone_clean) == 0:
+                said.append("To make a move, just say it, like pawn to e 4, or knight f 3.")
+        if my_turn:
+            if ply:
+                said.append(f"{friend} played {_last_move_to_speech(board)}.")
+            if new_offer:
+                said.append(offer_line)
+            said.append("What is your move?" if ply else "What is your first move?")
+        else:
+            said.append(f"Waiting for {friend} to move. You can hang up and call back within {_friend_time_left(board)}.")
+            if not _has_started(board):
+                said.append("Press 1 to cancel the challenge.")
+            elif game.draw_offered_by:
+                said.append("Press 1 to resign.")
+            else:
+                said.append("Press 1 to resign, or 2 to offer a draw.")
+            if new_offer:
+                said.append(offer_line)
+            said.append("Say puzzle to try one while you wait, or say anything else to check again." if _library
+                        else "Say anything to check again.")
+
+    speech = f"<Say>{_xml_escape(' '.join(said))}</Say>" if said else ""
+    here = _heard_query(game, board, phone_clean, offer=offer)
+    again = _heard_query(game, board, phone_clean, offer=offer, polls=polls + 1)
+    return make_twiml_response(f"""
+    {speech}
+    <Gather input="dtmf speech" numDigits="1" action="/api/voice/process_move{here}" timeout="{FRIEND_POLL_SECONDS}" speechTimeout="auto" hints="{CHESS_VOCABULARY_HINTS}"/>
+    <Redirect>/api/voice{again}</Redirect>
+    """)
+
+
+def _friend_time_left(board):
+    return f"{FRIEND_MOVE_DAYS} days" if _has_started(board) else "a day"
+
+
+def _ended_friend_game_news(phone_clean):
+    """What this player has not heard yet about friend games that ended. Needs the
+    live-games lock. Marks all of them as told, but announces only the most useful one."""
+    ended = db.session.execute(
+        select(Game).filter(
+            Game.source == "voice_pvp",
+            Game.result != "*",
+            or_(
+                and_(Game.white_phone == phone_clean, Game.white_acknowledged.is_(False)),
+                and_(Game.black_phone == phone_clean, Game.black_acknowledged.is_(False))
+            )
+        ).order_by(Game.created_at.desc())
+    ).scalars().all()
+    if not ended:
+        return ""
+    game = next((g for g in ended if g.result != "aborted"), ended[0])
+    for g in ended:
+        if g.white_phone == phone_clean:
+            g.white_acknowledged = True
+        if g.black_phone == phone_clean:
+            g.black_acknowledged = True
+    db.session.commit()
+
+    board = _board_from_pgn(game.pgn)
+    friend = _friend_name(game, phone_clean)
+    if game.result == "aborted":
+        if not _has_started(board):
+            return f"Your challenge with {friend} was cancelled or expired."
+        return f"Your game against {friend} closed without a result. Your rating did not change."
+
+    color = _caller_color(game, phone_clean)
+    drawn = game.result == "1/2-1/2"
+    won = game.result == ("1-0" if color == "white" else "0-1")
+    how = _pgn_headers(game.pgn).get("Termination")
+    said = [f"Your game against {friend} is over."]
+    if how == "normal" and (board.turn == chess.WHITE) == (color == "white"):
+        said.append(f"They played {_last_move_to_speech(board)}.")
+    elif how == "resignation" and won:
+        said.append("They resigned.")
+    elif how == "time forfeit":
+        said.append(f"{friend if won else 'You'} did not move for {FRIEND_MOVE_DAYS} days.")
+    if drawn:
+        said.append("You agreed a draw." if how == "agreement" else "It ended in a draw.")
+    else:
+        said.append("You won." if won else "You lost.")
+    said.append(f"Your rating is now {db.session.get(User, phone_clean).elo or 1000}.")
+    return " ".join(said)
+
+
+def _friend_reply(game, phone_clean, digits, speech):
+    """Act on what a player said or pressed in a friend game. Needs the live-games lock."""
+    board = _board_from_pgn(game.pgn)
+    started = _has_started(board)
+    my_turn = (board.turn == chess.WHITE) == (_caller_color(game, phone_clean) == "white")
+    heard = _heard()
+
+    def say(message=""):
+        return _friend_say(game, board, phone_clean, message)
+
+    if speech:
+        answer = _answer_board_question(game, board, phone_clean, speech)
+        if answer:
+            return say(answer)
+        if _library and _wanted(speech) == "puzzle":
+            return say("It's your turn. Make your move first, then say puzzle.") if my_turn else _new_puzzle(phone_clean)
+        if _wanted(speech) == "lesson":
+            if my_turn:
+                return say("It's your turn. Make your move first, then say lesson.")
+            return _new_lesson(phone_clean, lessons.asked_for(speech))
+    if heard and heard.ply != len(board.move_stack):
+        return say()  # the friend has just moved: tell the caller before doing anything
+
+    command, certain = speech_moves.command(speech) if speech else (None, False)
+    if command:
+        request.turn_result = "command"
+    if not (command and certain):
+        answer = _answer_open_question(game, board, phone_clean, digits, speech)
+        if answer:
+            return answer
+
+    if digits:
+        command, certain = {"1": "resign", "2": "draw"}.get(digits), True
+        if not command:
+            return say("Invalid key. Press 1 to resign, or 2 for a draw." if started
+                       else "Invalid key. Press 1 to cancel the challenge.")
+
+    reading = speech_moves.interpret(speech, board) if speech else None
+    is_move = bool(reading and reading.moves)
+
+    offer_answer = speech_moves.draw_answer(speech) if speech and not is_move else None
+    if _offer_from_friend(game, phone_clean):
+        if offer_answer == "accept" or (command == "draw" and certain):
+            if not (heard and heard.offer):
+                return say()  # they have not heard the offer yet, so read it out first
+            return _end_game_for_caller(game, board, "1/2-1/2", "agreement", phone_clean,
+                                        "Draw accepted. The game is over.", "You agreed a draw.")
+        if offer_answer == "decline":
+            return say("Okay, play on.")
+        if offer_answer == "yes":
+            return say("To accept the draw, say: accept the draw, or press 2.")
+    elif offer_answer == "accept":
+        return say("You already offered a draw." if game.draw_offered_by else "There is no draw offer.")
+
+    if speech and speech_moves.is_cancel(speech):
+        command, certain = "resign", not started
+    if command and not certain:
+        return say({"resign": "To resign, say: I resign.",
+                    "draw": "I heard the word draw. To offer a draw, say: offer a draw.",
+                    "takeback": "You can't take back moves in a friend game."}[command])
+
+    if command == "resign":
+        if not started:
+            _abort_game(game, phone_clean)
+            db.session.commit()
+            return _ask_to_play("The challenge is cancelled.", "Would you like to play a game against me, Thara?")
+        result = "0-1" if _caller_color(game, phone_clean) == "white" else "1-0"
+        return _end_game_for_caller(game, board, result, "resignation", phone_clean,
+                                    "You resigned. The game is over.", "You resigned.")
+    if command == "draw":
+        if not started:
+            return say("You can offer a draw once you have both moved.")
+        if game.draw_offered_by:
+            return say("You already offered a draw.")
+        game.draw_offered_by = phone_clean
+        db.session.commit()
+        return say("Draw offered. If they play on, they have declined.")
+    if command == "takeback":
+        return say("You can't take back moves in a friend game.")
+
+    if not my_turn:
+        return say("It is not your turn yet." if is_move else "")
+    if is_move:
+        return _follow_interpretation(game, board, phone_clean, reading)
+    _bump_call_stats(retries=1)
+    return say(f"Sorry, {speech} is not a legal move.")
+
+
+CALL_TURN_DAYS = 90
+PHONE_CALLS = CallLog.call_type.is_distinct_from("web")  # older rows have no type
+
+
+def _log_turn(started):
+    """Record how this exchange went. A failure here must never break the call."""
+    if not request.call_sid or (_heard() and request.path == "/api/voice"):
+        return  # a friend game asking again after a silence, every few seconds
+    try:
+        confidence = request.values.get("Confidence", type=float)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        with app.app_context():  # its own session: the view may have failed half-way
+            db.session.execute(db.delete(CallTurn).where(CallTurn.created_at < now - timedelta(days=CALL_TURN_DAYS)))
+            db.session.add(CallTurn(
+                id=str(uuid.uuid4()), call_sid=request.call_sid, created_at=now,
+                step=request.path.rsplit("/", 1)[-1], result=request.turn_result,
+                confidence=confidence, server_ms=int((time.monotonic() - started) * 1000)))
+            db.session.commit()
+    except Exception as e:
+        print(f"⚠️  call-turn log failed: {type(e).__name__}")
 
 
 def _touch_call_log(phone_clean, game_id=None):
-    """Upsert the CallLog row for the current Twilio webhook.
+    """Upsert the CallLog row for the current Twilio webhook. True if the call is new.
 
     First webhook of a call creates the row; every later webhook bumps ended_at so
     duration can be estimated even if the status callback never fires. Must be
-    called inside an app context. No-op for requests without a CallSid (web UI).
+    called inside an app context. No-op for requests without a CallSid (tests).
     """
-    call_sid = request.values.get("CallSid", "")
+    call_sid = request.call_sid
     if not call_sid:
-        return
+        return False
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     log = db.session.execute(select(CallLog).filter_by(call_sid=call_sid)).scalars().first()
-    if not log:
+    is_new = not log
+    if is_new:
+        web, guest = request.is_web_call, _is_guest(phone_clean)
         prior_calls = db.session.execute(
-            select(func.count(CallLog.id)).filter_by(phone_number=phone_clean)
+            select(func.count(CallLog.id)).filter(CallLog.phone_number == phone_clean, PHONE_CALLS)
         ).scalar() or 0
-        log = CallLog(id=str(uuid.uuid4()), call_sid=call_sid, phone_number=phone_clean,
-                      started_at=now, call_type="inbound", first_call=(prior_calls == 0))
+        log = CallLog(id=str(uuid.uuid4()), call_sid=call_sid, phone_number=None if guest else phone_clean,
+                      started_at=now, call_type="web" if web else "inbound",
+                      first_call=not web and not guest and prior_calls == 0)
         db.session.add(log)
     log.ended_at = now
     if game_id and not log.game_id:
         log.game_id = game_id
     db.session.commit()
+    return is_new
 
 
 def _bump_call_stats(moves=0, retries=0, confirms=0):
     """Increment ASR/activation counters on the current call's CallLog.
-    Safe no-op for requests without a CallSid (web UI / tests)."""
-    call_sid = request.values.get("CallSid", "")
+    Safe no-op for requests without a CallSid (tests)."""
+    request.turn_result = "played" if moves else "confirm" if confirms else "misheard"
+    call_sid = request.call_sid
     if not call_sid:
         return
     try:
@@ -1989,12 +2487,13 @@ def voice_call_status():
     if not call_sid:
         return ("", 204)
     from_phone = request.values.get("From", "")
-    phone_clean = "".join(filter(str.isdigit, from_phone))
+    caller = _caller_key(from_phone, call_sid)
+    phone_clean = None if _is_guest(caller) else caller
     with app.app_context():
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         log = db.session.execute(select(CallLog).filter_by(call_sid=call_sid)).scalars().first()
         if not log:
-            log = CallLog(id=str(uuid.uuid4()), call_sid=call_sid, phone_number=phone_clean or None, started_at=now, call_type="inbound")
+            log = CallLog(id=str(uuid.uuid4()), call_sid=call_sid, phone_number=phone_clean, started_at=now, call_type="inbound")
             db.session.add(log)
         log.ended_at = now
         log.hangup_reason = request.values.get("CallStatus", "") or None
@@ -2002,6 +2501,13 @@ def voice_call_status():
         if duration.isdigit():
             log.duration_seconds = int(duration)
         db.session.commit()
+        if _is_guest(caller):  # nobody can call back into this game
+            with _live_games():
+                game = find_active_live_game(caller)
+                if game:
+                    _abort_game(game)
+                _forget_practice(Practice.caller == caller, PuzzleResult.caller == caller)
+                db.session.commit()
     return ("", 204)
 
 
@@ -2017,9 +2523,9 @@ def log_client_event():
         db.session.add(EventLog(id=str(uuid.uuid4()), event=event))
         db.session.commit()
         return jsonify({"status": "ok"})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        return _server_error()
 
 
 # ── Feedback form ──
@@ -2071,6 +2577,14 @@ def _email_pending_feedback():
             db.session.commit()
 
 
+def _looks_like_email(text):
+    """One address: a name, one @, and a domain with a dot in it."""
+    name, _, domain = text.partition("@")
+    parts = domain.split(".")
+    return (len(text) <= 200 and "@" not in domain and len(parts) > 1 and all([name, *parts])
+            and not re.search(r"[\s,;<>]", text))
+
+
 @app.route("/api/feedback", methods=["POST"])
 def submit_feedback():
     data = request.get_json(silent=True)
@@ -2083,7 +2597,7 @@ def submit_feedback():
         return jsonify({"error": "Write a message first."}), 400
     if len(message) > 4000:
         return jsonify({"error": "That message is too long. Keep it under 4,000 characters."}), 400
-    if reply_email and (len(reply_email) > 200 or not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", reply_email)):
+    if reply_email and not _looks_like_email(reply_email):
         return jsonify({"error": "That email address doesn't look right."}), 400
 
     now = time.time()
@@ -2132,7 +2646,7 @@ def admin_metrics():
         now_time = datetime.now(timezone.utc).replace(tzinfo=None)
 
         def _get_metrics_for_period(start_time=None):
-            log_filter = []
+            log_filter = [PHONE_CALLS]
             game_filter = [Game.source.in_(["voice_bot", "voice_pvp"])]
             if start_time:
                 log_filter.append(CallLog.started_at >= start_time)
@@ -2197,13 +2711,13 @@ def admin_metrics():
 
             prior_week_callers = set(db.session.execute(
                 select(CallLog.phone_number)
-                .filter(CallLog.phone_number != None, CallLog.started_at >= w2_start, CallLog.started_at < w2_end)
+                .filter(CallLog.phone_number != None, PHONE_CALLS, CallLog.started_at >= w2_start, CallLog.started_at < w2_end)
                 .distinct()
             ).scalars().all())
 
             this_week_callers = set(db.session.execute(
                 select(CallLog.phone_number)
-                .filter(CallLog.phone_number != None, CallLog.started_at >= w1_start, CallLog.started_at < w1_end)
+                .filter(CallLog.phone_number != None, PHONE_CALLS, CallLog.started_at >= w1_start, CallLog.started_at < w1_end)
                 .distinct()
             ).scalars().all())
             d7_return_rate = round(len(prior_week_callers & this_week_callers) / len(prior_week_callers), 3) if prior_week_callers else None
@@ -2287,6 +2801,15 @@ def admin_metrics():
 
         all_time_metrics = _get_metrics_for_period(None)
         last_30_days_metrics = _get_metrics_for_period(now_time - timedelta(days=30))
+        month_ago = now_time - timedelta(days=30)
+        last_30_days_metrics["web_calls"] = db.session.execute(select(func.count(CallLog.id)).filter(
+            CallLog.call_type == "web", CallLog.started_at >= month_ago)).scalar()
+        last_30_days_metrics["turns"] = [
+            {"step": step, "result": result, "count": count, "avg_ms": round(ms)}
+            for step, result, count, ms in db.session.execute(
+                select(CallTurn.step, CallTurn.result, func.count(), func.avg(CallTurn.server_ms))
+                .filter(CallTurn.created_at >= month_ago)
+                .group_by(CallTurn.step, CallTurn.result).order_by(CallTurn.step, CallTurn.result))]
 
         return jsonify({
             **all_time_metrics,
@@ -2295,15 +2818,13 @@ def admin_metrics():
 
 
 @app.route("/api/voice", methods=["GET", "POST"])
-@twilio_webhook
+@voice_caller
 def voice_call():
-    from_phone = request.values.get("From", "")
-    phone_clean = "".join(filter(str.isdigit, from_phone))
-    if not phone_clean:
-        phone_clean = "test_phone"
+    phone_clean = request.caller_phone
 
     with app.app_context():
-        _touch_call_log(phone_clean)
+        # Say where the game stands to someone who calls back or may have missed a reply
+        resuming = _touch_call_log(phone_clean) or any(k in request.values for k in ("resume", "failed"))
 
         user = db.session.get(User, phone_clean)
         is_new_user = False
@@ -2313,71 +2834,33 @@ def voice_call():
             db.session.commit()
             is_new_user = True
 
-        with _lock_for_phone(phone_clean):
-            # Check if there is an unacknowledged completed PvP game involving this user
-            unack_game = db.session.execute(
-                select(Game).filter(
-                    Game.source == "voice_pvp",
-                    Game.result != "*",
-                    or_(
-                        and_(Game.white_phone == phone_clean, Game.white_acknowledged == False),
-                        and_(Game.black_phone == phone_clean, Game.black_acknowledged == False)
-                    )
-                ).order_by(Game.created_at.desc())
-            ).scalars().first()
-
-            if unack_game:
-                if phone_clean == unack_game.white_phone:
-                    unack_game.white_acknowledged = True
-                else:
-                    unack_game.black_acknowledged = True
-                db.session.commit()
-
-                opp_num = unack_game.black_phone if phone_clean == unack_game.white_phone else unack_game.white_phone
-                opp_display = f"Player {opp_num[-4:]}" if opp_num else "your opponent"
-                
-                res_str = unack_game.result
-                if res_str == "1-0":
-                    winner_msg = "White won."
-                elif res_str == "0-1":
-                    winner_msg = "Black won."
-                else:
-                    winner_msg = "It was a draw."
-                    
-                msg = f"Welcome back. Your recent multiplayer game against {opp_display} has ended. The result was {res_str}. {winner_msg}"
-                twiml = f"""
-                <Say>{_xml_escape(msg)}</Say>
-                <Gather input="dtmf speech" numDigits="1" action="/api/voice/play_again" timeout="5" speechTimeout="auto">
-                    <Say>Say yes or press 1 to play again, or say no or hang up to end the call.</Say>
-                </Gather>
-                <Say>Thank you for playing ChessNow. Goodbye.</Say>
-                <Hangup/>
-                """
-                return make_twiml_response(twiml)
-
+        with _live_games():
             game = find_active_live_game(phone_clean)
-            force_new = request.values.get("force_new") or request.args.get("force_new")
-            if force_new and game:
-                game.result = "aborted"
-                db.session.commit()
-                game = None
+            news = _ended_friend_game_news(phone_clean)
+            if game and game.source == "voice_pvp":
+                _touch_call_log(phone_clean, game_id=game.id)
+                return _friend_prompt(game, phone_clean, news)
+            if news and game:
+                return make_twiml_response(f"<Say>{_xml_escape(news)}</Say><Redirect>/api/voice</Redirect>")
+            if news:
+                return _ask_to_play(news, "Would you like to play a game against me, Thara?")
 
             if not game:
-                total_games = db.session.execute(
-                    select(func.count(Game.id)).filter_by(user_phone=phone_clean)
-                ).scalar()
-                if total_games == 0:
+                if _games_played(phone_clean) == 0:
                     is_new_user = True
+
+                calibrated = request.values.get("calibrated", "")
+                if not calibrated and not request.values.get("start"):
+                    return _first_question(phone_clean, is_new_user)
 
                 elo_raw = request.args.get("elo", request.form.get("elo", ""))
 
                 # First call ever: one calibration question so a 1700 player doesn't
                 # get a patronizing first game and a beginner doesn't get crushed.
                 # Skipped when the web lobby already supplies an explicit elo.
-                calibrated = request.values.get("calibrated", "")
                 if is_new_user and not calibrated and not elo_raw.isdigit():
-                    twiml = """
-                    <Say>Welcome to ChessNow! I'm Thara, your chess companion. So I can match your strength: are you new to chess, a casual player, or a rated player? Press 1 for new, 2 for casual, or 3 for rated.</Say>
+                    twiml = f"""
+                    <Say>So I can match your strength: are you new to chess, a casual player, or a rated player? Press 1 for new, 2 for casual, or 3 for rated.</Say>
                     <Gather input="dtmf speech" numDigits="1" action="/api/voice/calibrate" timeout="6" speechTimeout="auto" hints="new, beginner, casual, rated, experienced">
                         <Say>Say new, casual, or rated. Or press 1, 2, or 3.</Say>
                     </Gather>
@@ -2389,6 +2872,7 @@ def voice_call():
                 else:
                     player_rating = user.elo or 1000
                     bot_elo = player_rating + random.randint(-20, 20)
+                bot_elo = max(THARA_MIN_RATING, min(THARA_MAX_RATING, bot_elo))
 
                 bot_name = f"Thara ({bot_elo})"
                 personality = request.values.get("personality", request.args.get("personality", "formal"))
@@ -2434,115 +2918,61 @@ def voice_call():
         confirm_msg = request.args.get("msg", "")
 
         if board.move_stack and board.is_game_over():
-            res = board.result()
-            game.result = res
-            _finalize_pvp_game_acknowledgment(game, phone_clean)
-            db.session.commit()
-            return make_twiml_game_over_response(board, game)
+            return make_twiml_game_over_response(board, game, phone_clean)
 
         bot_color = chess.WHITE if user_color == "black" else chess.BLACK
         
-        if game.source == "voice_pvp":
-            turn_phone = game.white_phone if board.turn == chess.WHITE else game.black_phone
-            if turn_phone != phone_clean:
-                twiml = """
-                <Say>Waiting for your opponent to move. Press 1 to resign, press 2 to offer a draw, or call back shortly.</Say>
-                <Gather input="dtmf speech" numDigits="1" action="/api/voice/process_move" timeout="5" speechTimeout="auto" hints="{CHESS_VOCABULARY_HINTS}">
-                    <Say>Say anything to check again.</Say>
-                </Gather>
-                <Redirect>/api/voice</Redirect>
-                """
-                return make_twiml_response(twiml)
+        question = _pending_prompt(game, board, phone_clean)
+        if question:
+            intro = f"<Say>{_xml_escape(confirm_msg)}</Say>" if confirm_msg else ""
+            return make_twiml_response(intro + question)
 
         bot_played_san = None
-        bot_commentary = None
+        bot_commentary = ""
         if game.source == "voice_bot" and board.turn == bot_color:
-            sf_path = find_stockfish()
-            if sf_path:
-                try:
-                    with chess.engine.SimpleEngine.popen_uci(sf_path) as engine:
-                        engine_elo = max(1320, min(3190, game.bot_elo or 1500))
-                        try:
-                            engine.configure({"UCI_LimitStrength": True})
-                        except Exception as e:
-                            print(f"⚠️ Stockfish limit strength config warning: {e}")
-                        try:
-                            engine.configure({"UCI_Elo": engine_elo})
-                        except Exception as e:
-                            print(f"⚠️ Stockfish Elo config warning: {e}")
-                        play_res = engine.play(board, chess.engine.Limit(time=0.15))
-                        ai_move = play_res.move
-                        bot_played_san = board.san(ai_move)
-                        board.push(ai_move)
-                        _save_pgn(game, board)
+            ai_move = _think(board, game.bot_elo or 1500)
+            if not ai_move:
+                return make_twiml_response("<Say>Sorry, I can't work out my move right now. Your game is saved. "
+                                           "Please call back a little later. Goodbye.</Say><Hangup/>")
+            with _live_games():
+                if not _still_at(game, board):  # another request was faster
+                    return make_twiml_response("<Redirect>/api/voice?resume=1</Redirect>")
+                bot_played_san = board.san(ai_move)
+                board.push(ai_move)
+                _save_pgn(game, board)
+                db.session.commit()
 
-                        # Generate AI commentary for bot persona
-                        player_move_san = None
-                        if len(board.move_stack) >= 2:
-                            temp_board = board.copy()
-                            temp_board.pop()  # Undo bot's move
-                            player_move_obj = temp_board.move_stack[-1] if temp_board.move_stack else None
-                            if player_move_obj:
-                                temp_board.pop()  # Undo player's move to get SAN
-                                player_move_san = temp_board.san(player_move_obj)
-                        
-                        bot_commentary = generate_bot_commentary(
-                            bot_elo=game.bot_elo or 1500,
-                            player_move=player_move_san,
-                            bot_move=bot_played_san,
-                            commentary_style=game.commentary_style or "formal"
-                        )
+            if board.is_game_over():
+                return make_twiml_game_over_response(board, game, phone_clean,
+                                                     prefix=f"I play {_san_to_speech(bot_played_san)}.")
+            bot_commentary = _thara_comment(board, game.commentary_style)
 
-                        if board.is_game_over():
-                            res = board.result()
-                            game.result = res
-                            db.session.commit()
-                            prefix_speech = bot_commentary if bot_commentary else f"I play {_san_to_speech(bot_played_san)}."
-                            return make_twiml_game_over_response(board, game, prefix=prefix_speech)
-                except Exception as e:
-                    print(f"Stockfish engine error: {e}")
+        if is_start_of_game and confirm_msg and not bot_played_san:
+            msg = f"{confirm_msg} What is your first move?"
+        elif is_start_of_game:
+            if _games_played(phone_clean) <= 1:
+                greeting = ("Let's play! To make a move, just say it — like, pawn to e 4, or, knight f 3. "
+                            "Say help anytime, or press 1 to resign, 2 to offer a draw, 3 to take back a move.")
             else:
-                print("Stockfish backend not found")
-
-        if is_start_of_game:
-            total_games = db.session.execute(
-                select(func.count(Game.id)).filter_by(user_phone=phone_clean)
-            ).scalar()
-            if total_games <= 1:
-                if request.values.get("calibrated"):
-                    # Thara already introduced herself in the calibration question
-                    greeting = ("Let's play! To make a move, just say it — like, pawn to e 4, or, knight f 3. "
-                                "Say help anytime, or press 1 to resign, 2 to offer a draw, 3 to take back a move.")
-                else:
-                    greeting = ("Welcome to ChessNow! I'm Thara, your chess companion. "
-                                "To make a move, just say it — like, pawn to e 4, or, knight f 3. "
-                                "Say help anytime to hear what you can do, or press 1 to resign, 2 to offer a draw, 3 to take back a move.")
-            else:
-                greeting = "Welcome back! I'm Thara, your chess companion."
+                greeting = "Let's play!"
 
             opponent_name = game.black_player if user_color == "white" else game.white_player
             if user_color == "white":
                 msg = f"{greeting} You are playing White against {opponent_name}. What is your first move?"
             else:
                 if bot_played_san:
-                    if bot_commentary:
-                        msg = f"{greeting} You are playing Black against {opponent_name}. {bot_commentary} What is your first move?"
-                    else:
-                        bot_move_speech = _san_to_speech(bot_played_san)
-                        if board.is_check():
-                            bot_move_speech += ", check"
-                        msg = f"{greeting} You are playing Black against {opponent_name}. I play {bot_move_speech}. What is your first move?"
+                    bot_move_speech = _san_to_speech(bot_played_san)
+                    msg = f"{greeting} You are playing Black against {opponent_name}. I play {bot_move_speech}. What is your first move?"
                 else:
                     msg = f"{greeting} You are playing Black against {opponent_name}. What is your first move?"
         else:
             if bot_played_san:
-                if bot_commentary:
-                    msg = bot_commentary
-                else:
-                    bot_move_speech = _san_to_speech(bot_played_san)
-                    if board.is_check():
-                        bot_move_speech += ", check"
-                    msg = f"I play {bot_move_speech}."
+                # The comment comes first, so that her move is the last thing the caller hears.
+                msg = f"{bot_commentary} I play {_san_to_speech(bot_played_san)}.".strip()
+            elif resuming:
+                msg = f"This is your game against {game.black_player if user_color == 'white' else game.white_player}."
+                if board.move_stack:
+                    msg += f" My last move was {_last_move_to_speech(board)}."
             else:
                 msg = ""
 
@@ -2558,8 +2988,8 @@ def voice_call():
                     msg = "It is your turn. What is your move?"
 
         use_streaming = os.environ.get("TWILIO_USE_LOCAL_WHISPER", "false").lower() == "true"
-        if use_streaming:
-            call_sid = request.values.get("CallSid", "")
+        if use_streaming and not request.is_web_call:
+            call_sid = request.call_sid
             stream_token = _make_stream_token(call_sid)
             stream_url = (
                 BASE_URL.replace("https://", "wss://").replace("http://", "ws://")
@@ -2582,38 +3012,235 @@ def voice_call():
         return make_twiml_response(twiml)
 
 
-def _parse_piece_and_target(speech_clean):
-    matches = re.findall(r'([a-h][1-8])', speech_clean)
-    if not matches:
-        return None, None
-    target_sq = matches[-1]
-    
-    piece = chess.PAWN
-    if 'n' in speech_clean:
-        piece = chess.KNIGHT
-    elif 'b' in speech_clean:
-        if speech_clean.startswith('b') and len(speech_clean) >= 3 and speech_clean[1] != 'x':
-            piece = chess.BISHOP
-    elif 'r' in speech_clean:
-        if speech_clean.startswith('r') and len(speech_clean) >= 3:
-            piece = chess.ROOK
-    elif 'q' in speech_clean:
-        piece = chess.QUEEN
-    elif 'k' in speech_clean:
-        piece = chess.KING
-        
-    return piece, target_sq
+def _say_and_continue(message):
+    """Return to the main prompt, which speaks `message` first."""
+    return make_twiml_response(f"<Redirect>/api/voice?msg={urllib.parse.quote(message)}</Redirect>")
+
+
+def _clear_pending(game):
+    game.pending_confirmation_uci = None
+    game.pending_promotion_uci = None
+    game.pending_ambiguous_moves = None
+
+
+def _pending_moves(game, board, phone_clean):
+    """(kind, legal moves) of the question this caller still has to answer.
+
+    kind is "confirm", "promotion", "which", "hint" (no moves) or None. In a friend game the question
+    belongs to whoever is to move, so the other player never sees it.
+    """
+    if game.source == "voice_pvp":
+        turn_phone = game.white_phone if board.turn == chess.WHITE else game.black_phone
+        if turn_phone != phone_clean:
+            return None, []
+    if game.pending_confirmation_uci == "hint":
+        return "hint", []
+    if game.pending_confirmation_uci:
+        kind, ucis = "confirm", [game.pending_confirmation_uci]
+    elif game.pending_promotion_uci:
+        kind, ucis = "promotion", [game.pending_promotion_uci[:4] + p for p in "qrbn"]
+    elif game.pending_ambiguous_moves:
+        kind = "which"
+        try:
+            ucis = json.loads(game.pending_ambiguous_moves)
+        except ValueError:
+            ucis = []
+    else:
+        return None, []
+    legal = {m.uci(): m for m in board.legal_moves}
+    moves = [legal[u] for u in ucis if u in legal]
+    return (kind, moves) if moves else (None, [])
+
+
+def _pending_origins(moves):
+    """Starting squares in menu order, one per piece."""
+    return list(OrderedDict.fromkeys(chess.square_name(m.from_square) for m in moves))
+
+
+def _pending_prompt(game, board, phone_clean, first=None):
+    """TwiML for the open question, or None. `first` replaces its wording this once."""
+    kind, moves = _pending_moves(game, board, phone_clean)
+    heard = _heard_query(game, board, phone_clean)
+    if not kind:
+        return None
+    question, reminder = _question_words(kind, board, moves)
+    action = {"confirm": "confirm_move", "hint": "confirm_move", "promotion": "process_promotion", "which": "process_move"}[kind]
+    return f"""
+    <Say>{_xml_escape(first or question)}</Say>
+    <Gather input="dtmf speech" numDigits="1" action="/api/voice/{action}{heard}" timeout="5" speechTimeout="auto" hints="{QUESTION_HINTS[kind]}">
+        <Say>{_xml_escape(reminder)}</Say>
+    </Gather>
+    <Redirect>/api/voice{heard}</Redirect>
+    """
+
+
+QUESTION_HINTS = {"confirm": "yes, no, play, cancel, try again", "hint": "yes, no",
+                  "promotion": "queen, rook, bishop, knight",
+                  "which": CHESS_VOCABULARY_HINTS}
+
+
+def _question_words(kind, board, moves):
+    """(question, reminder) that settle which of these legal moves was meant, or whether a hint is wanted."""
+    if kind == "hint":
+        return "Would you like a hint?", "Press 1 or say yes for a hint, or say no."
+    if kind == "confirm":
+        return (f"I heard {_san_to_speech(board.san(moves[0]))}. Press 1 or say yes to play it, or say no to try again.",
+                "Press 1 or say yes to play it, or say no to try again.")
+    if kind == "promotion":
+        return ("Your pawn reached the eighth rank. Which piece would you like? Say queen, rook, bishop, or knight.",
+                "Say queen, rook, bishop, or knight. Or press 1 for queen, 2 for rook, 3 for bishop, 4 for knight.")
+    origins = _pending_origins(moves)
+    names = [chess.piece_name(board.piece_type_at(chess.parse_square(sq))) for sq in origins]
+    spoken = [f"{sq[0]} {sq[1]}" for sq in origins]
+    if len(set(names)) == 1:
+        question = f"Which {names[0]}? The one on " + " or the one on ".join(spoken) + "?"
+    else:
+        question = "Which piece? " + " or ".join(f"the {n} on {sq}" for n, sq in zip(names, spoken)) + "?"
+    return question, f"Say the starting square, like {' or '.join(origins[:2])}."
+
+
+def _play_move(game, board, move, phone_clean):
+    """Play a legal move for the caller, save it and say so."""
+    with _live_games():
+        if game.source == "voice_bot" and not _still_at(game, board):
+            return make_twiml_response("<Redirect>/api/voice?resume=1</Redirect>")
+        played = _san_to_speech(board.san(move))
+        board.push(move)
+        _clear_pending(game)
+        heard = _heard()
+        if game.source == "voice_bot":
+            game.draw_offered_by = None  # a new position: Thara may think about a draw again
+        elif heard and heard.offer and _offer_from_friend(game, phone_clean):
+            game.draw_offered_by = None  # playing on declines the offer, but only one they have heard
+
+        if board.is_game_over():
+            reply = make_twiml_game_over_response(board, game, phone_clean, prefix=f"Ok, you played {played}.")
+            _bump_call_stats(moves=1)
+            return reply
+
+        _save_pgn(game, board)
+        db.session.commit()
+        _bump_call_stats(moves=1)
+        if game.source == "voice_pvp":
+            return _friend_say(game, board, phone_clean, f"Ok, you played {played}.")
+        return _say_and_continue(f"Ok, you played {played}.")
+
+
+def _follow_interpretation(game, board, phone_clean, reading):
+    """Play the move, or open the question that settles which move was meant."""
+    if reading.kind == "play":
+        return _play_move(game, board, reading.moves[0], phone_clean)
+    _clear_pending(game)
+    if reading.kind == "confirm":
+        game.pending_confirmation_uci = reading.moves[0].uci()
+    elif reading.kind == "promotion":
+        game.pending_promotion_uci = reading.moves[0].uci()[:4]
+    else:
+        game.pending_ambiguous_moves = json.dumps([m.uci() for m in reading.moves])
+    db.session.commit()
+    if reading.kind == "confirm":
+        _bump_call_stats(confirms=1)
+    return make_twiml_response(_pending_prompt(game, board, phone_clean))
+
+
+def _did_you_mean(board, move):
+    return (f"Did you mean {commentary.say_move(board, move)}? "
+            "Press 1 or say yes to play it, or say no to try again.")
+
+
+def _wants_hint(digits, speech):
+    """True, False or None (unclear) for the answer to "Would you like a hint?"."""
+    if digits:
+        return {"1": True, "2": False}.get(digits)
+    # "play" means yes to a move, but not here
+    return speech_moves.yes_no(re.sub(r"\bplay\b", "", speech.lower()), extra_yes=("ok", "okay", "please"))
+
+
+def _settle_question(kind, pending, board, digits, speech):
+    """(reading if they changed their mind, the moves they chose, refused) for the answer to an open question."""
+    chosen, refused = [], False
+    if digits:
+        if kind == "confirm":
+            chosen, refused = (pending if digits == "1" else []), digits == "2"
+        elif kind == "promotion":
+            piece = {"1": "q", "2": "r", "3": "b", "4": "n"}.get(digits)
+            chosen = [m for m in pending if m.uci()[4] == piece]
+        else:
+            origins = _pending_origins(pending)
+            if digits.isdigit() and 1 <= int(digits) <= len(origins):
+                chosen = [m for m in pending if chess.square_name(m.from_square) == origins[int(digits) - 1]]
+    else:
+        reading = speech_moves.interpret(speech, board)
+        repeats = bool(reading.moves) and all(m in pending for m in reading.moves)
+        if reading.moves and not repeats:
+            return reading, [], False
+        if kind == "confirm":
+            answer = speech_moves.yes_no(speech)
+            refused = answer is False
+            if answer or (answer is None and reading.kind == "play"):
+                chosen = pending
+        elif kind == "promotion":
+            piece = speech_moves.promotion_piece(speech)
+            chosen = [m for m in pending if piece and m.uci()[4] == piece]
+        elif not speech_moves.is_negative(speech):
+            named = speech_moves.squares(speech)
+            if len(named) == 1:
+                chosen = [m for m in pending if chess.square_name(m.from_square) == named[0]]
+            elif not named:
+                files = [t.value for t in speech_moves.tokenize(speech) if t.kind == "file"]
+                chosen = [m for m in pending if len(files) == 1 and chess.square_name(m.from_square)[0] == files[0]]
+                if len(_pending_origins(chosen)) > 1:
+                    chosen = []
+    return None, chosen, refused
+
+
+def _answer_open_question(game, board, phone_clean, digits, speech):
+    """Use a key press or answer to settle the open question; None if there is none.
+
+    The question owns every key until it is settled, so a late "1 for yes" can
+    never fall through to "1 for resign".
+    """
+    kind, pending = _pending_moves(game, board, phone_clean)
+    if not kind:
+        return None
+    ask_again = _pending_prompt(game, board, phone_clean)
+
+    if kind == "hint":
+        reading = speech_moves.interpret(speech, board)
+        if reading.moves:
+            return _follow_interpretation(game, board, phone_clean, reading)
+        wanted = _wants_hint(digits, speech)
+        if wanted is not None:
+            _clear_pending(game)
+            db.session.commit()
+            request.turn_result = "command"
+            return _say_and_continue(_answer_board_question(game, board, phone_clean, "hint") if wanted else "Okay.")
+        _bump_call_stats(retries=1)
+        return make_twiml_response("<Say>Sorry, I didn't catch that.</Say>" + ask_again)
+
+    changed, chosen, refused = _settle_question(kind, pending, board, digits, speech)
+    if changed:
+        return _follow_interpretation(game, board, phone_clean, changed)
+    if refused:
+        _clear_pending(game)
+        db.session.commit()
+        _bump_call_stats(retries=1)
+        again = _heard_query(game, board, phone_clean)
+        return make_twiml_response(f"<Say>Okay, let's try again.</Say><Redirect>/api/voice{again}</Redirect>")
+    if len(chosen) == 1:
+        return _play_move(game, board, chosen[0], phone_clean)
+    if chosen:  # the chosen pawn promotes
+        return _follow_interpretation(game, board, phone_clean, speech_moves.Interpretation("promotion", chosen))
+    _bump_call_stats(retries=1)
+    return make_twiml_response("<Say>Sorry, I didn't catch that.</Say>" + ask_again)
 
 
 @app.route("/api/voice/calibrate", methods=["GET", "POST"])
-@twilio_webhook
+@voice_caller
 def voice_calibrate():
     """First-call strength calibration: seed Elo at 800/1200/1600 instead of a
     flat 1000. Only ever seeds before the first game — never clobbers a real rating."""
-    from_phone = request.values.get("From", "")
-    phone_clean = "".join(filter(str.isdigit, from_phone))
-    if not phone_clean:
-        phone_clean = "test_phone"
+    phone_clean = request.caller_phone
 
     digits = request.values.get("Digits", "").strip()
     speech = request.values.get("SpeechResult", "").strip().lower()
@@ -2633,12 +3260,12 @@ def voice_calibrate():
             if not user:
                 user = User(phone_number=phone_clean)
                 db.session.add(user)
-            total_games = db.session.execute(
-                select(func.count(Game.id)).filter_by(user_phone=phone_clean)
-            ).scalar() or 0
-            if total_games == 0:
+            if _games_played(phone_clean) == 0:
                 user.elo = seed
             db.session.commit()
+            if seed == 800 and not user.lessons_done:
+                return _menu_prompt("Great, welcome to the game. Would you like a short lesson first, or shall we play?",
+                                    after="new")
             return make_twiml_response(
                 f"<Say>Great, {_xml_escape(label)}.</Say><Redirect>/api/voice?calibrated=1</Redirect>"
             )
@@ -2648,566 +3275,943 @@ def voice_calibrate():
     )
 
 
+def _answer_board_question(game, board, phone_clean, speech):
+    """The answer if the caller asked about the position, for help or for a hint; else None."""
+    intent_clean = speech.lower().replace(".", "").replace(",", "").replace("-", "")
+    # 1. Caller's pieces
+    if any(k in intent_clean for k in ("repeat", "position", "read the board", "my pieces")):
+        caller_color = chess.WHITE if _caller_color(game, phone_clean) == "white" else chess.BLACK
+        pieces_str = _pieces_to_speech(board, caller_color)
+        res_speech = f"Your pieces: {pieces_str}."
+        return res_speech
+
+    # 2. Opponent's pieces
+    if any(k in intent_clean for k in ("opponent pieces", "opponents pieces", "opponent's pieces", "your pieces")):
+        other_color = chess.BLACK if _caller_color(game, phone_clean) == "white" else chess.WHITE
+        pieces_str = _pieces_to_speech(board, other_color)
+        res_speech = f"Opponent's pieces: {pieces_str}."
+        return res_speech
+
+    # 3. Square query (requires interrogative "what" or "which" and a square to avoid move hijacking)
+    if "what" in intent_clean or "which" in intent_clean or "whats" in intent_clean:
+        named = speech_moves.squares(speech)
+        if named:
+            sq = named[0]
+            res_speech = _square_query_to_speech(board, sq)
+            return res_speech
+
+    # 4. Their last move, explained. Not in friend games, where it would be engine help.
+    # Until Thara has answered a move there is nothing to explain yet.
+    if game.source == "voice_bot" and re.search(r"\b(explain|why)\b", intent_clean):
+        if (board.turn == chess.WHITE) != (_caller_color(game, phone_clean) == "white"):
+            return None
+        return _explain_last_move(board)
+
+    # 5. Last move
+    if any(k in intent_clean for k in ("last move", "previous move", "what did you play", "what did you move")):
+        res_speech = _last_move_to_speech(board)
+        if board.move_stack:
+            temp = board.copy()
+            temp.pop()
+            player_name = "White" if temp.turn == chess.WHITE else "Black"
+            res_speech = f"Last move: {player_name} played {res_speech}."
+        return res_speech
+
+    # 6. Game status / material count difference
+    if any(k in intent_clean for k in ("whose turn", "status", "score", "material", "who to move")):
+        res_speech = _game_status_to_speech(board, _caller_color(game, phone_clean))
+        return res_speech
+
+    # 7. Spoken help menu
+    if any(k in intent_clean for k in ("help", "commands", "what can i say", "what commands")):
+        res_speech = "You can say a move like, knight to f3, or castle. You can also ask, repeat position, what's on e4, last move, whose turn, or say hint, resign, draw, or takeback."
+        if game.source == "voice_pvp":
+            res_speech = "You can say a move like, knight to f3, or castle. You can also ask, repeat position, what's on e4, last move, or whose turn, or say resign, or offer a draw."
+        return res_speech
+
+    # 8. Something else to do on this call
+    if game.source == "voice_bot" and _wanted(speech) in ("puzzle", "lesson"):
+        return "Let's finish this game first. Or, to end it, say: I resign."
+
+    # 9. Engine hint — the forgiveness feature (bot games only, 3 per game)
+    if any(k in intent_clean for k in ("hint", "suggest a move", "what would you play", "what should i play", "help me out")):
+        if game.pending_confirmation_uci == "hint":  # asked for in full while she was offering one
+            _clear_pending(game)
+            db.session.commit()
+        if game.source != "voice_bot":
+            res_speech = "Hints are only available in games against me, not against another player."
+        elif (game.hints_used or 0) >= 3:
+            res_speech = "You've used all three hints for this game. You've got this — trust your calculation."
+        else:
+            hint_san = None
+            sf_path = find_stockfish()
+            if sf_path:
+                try:
+                    with chess.engine.SimpleEngine.popen_uci(sf_path) as engine:
+                        hint_res = engine.play(board, chess.engine.Limit(time=0.2))
+                        if hint_res.move:
+                            hint_san = board.san(hint_res.move)
+                except Exception as e:
+                    print(f"Hint engine error: {e}")
+            if hint_san:
+                game.hints_used = (game.hints_used or 0) + 1
+                db.session.commit()
+                left = 3 - game.hints_used
+                plural = "hints" if left != 1 else "hint"
+                res_speech = f"I would consider {_san_to_speech(hint_san)}. You have {left} {plural} left."
+            else:
+                res_speech = "Sorry, I can't calculate a hint right now. Trust your instincts."
+        return res_speech
+    return None
+
+
+EXACT_WORDS = {"resign": "To resign, say: I resign.",
+               "draw": "To offer a draw, say: offer a draw.",
+               "takeback": "To undo your last move, say: take back."}
+AGENT_LOST = "Sorry, I didn't catch that. Say help to hear what you can do."
+# What the agent chose, as words the rules know. Never words that end a game or change a move.
+AGENT_WORDS = {"last_move": "last move", "turn": "whose turn", "help": "help", "explain": "explain",
+               "puzzle": "puzzle", "lesson": "lesson", "hint": "hint"}
+
+
+def _agent_in_game(game, board, phone_clean, speech):
+    """Let the AI say what the caller wants in a game against Thara, and do that. None if it can't.
+
+    It is asked without the live-games lock, so the game is checked again afterwards.
+    """
+    choice = agent.choose(speech, "game", agent.GAME, request.call_sid)
+    if not choice:
+        return None
+    with _live_games():
+        if not _still_at(game, board) or _pending_moves(game, board, phone_clean)[0]:
+            return make_twiml_response("<Redirect>/api/voice?resume=1</Redirect>")
+        if choice.action == "move":
+            move = agent.one_move(choice.detail, board)
+            if not move:
+                return None
+            _clear_pending(game)
+            game.pending_confirmation_uci = move.uci()
+            db.session.commit()
+            _bump_call_stats(confirms=1)
+            return make_twiml_response(_pending_prompt(game, board, phone_clean, first=_did_you_mean(board, move)))
+        if choice.action == "hint" and (game.hints_used or 0) < 3:
+            _clear_pending(game)
+            game.pending_confirmation_uci = "hint"
+            db.session.commit()
+            request.turn_result = "command"
+            return make_twiml_response(_pending_prompt(game, board, phone_clean))
+
+    if choice.action == "again":
+        _bump_call_stats(retries=1)
+        return _say_and_continue(AGENT_LOST)
+    request.turn_result = "command"
+    if choice.action in EXACT_WORDS:
+        return _say_and_continue(EXACT_WORDS[choice.action])
+    if choice.action == "read":
+        words = ("my pieces", "your pieces")
+    elif choice.action == "square":
+        words = (f"what's on {choice.detail}",)
+    else:
+        words = (AGENT_WORDS[choice.action],)
+    return _say_and_continue(" ".join(_answer_board_question(game, board, phone_clean, w) for w in words))
+
+
 @app.route("/api/voice/process_move", methods=["GET", "POST"])
-@twilio_webhook
+@voice_caller
 def process_voice_move():
-    from_phone = request.values.get("From", "")
-    phone_clean = "".join(filter(str.isdigit, from_phone))
-    if not phone_clean:
-        phone_clean = "test_phone"
+    phone_clean = request.caller_phone
 
     digits = request.values.get("Digits", "").strip()
     digit_commands = {"1": "resign", "2": "draw", "3": "takeback"}
-    if digits:
-        if digits not in digit_commands:
-            return make_twiml_response("<Say>Invalid key. Press 1 to resign, 2 for a draw, or 3 for a takeback.</Say><Redirect>/api/voice</Redirect>")
-        speech = digit_commands[digits]
-        raw_clean = speech
-        speech_clean = speech
-    else:
+    speech = ""
+    if not digits:
         speech = request.values.get("SpeechResult", "").strip()
         if not speech:
             _bump_call_stats(retries=1)
-            return make_twiml_response("<Say>I didn't hear anything. Let's try again.</Say><Redirect>/api/voice</Redirect>")
-
-        raw_clean = speech.lower().replace(".", "").replace(",", "").replace("-", "").replace(" ", "")
-
-        speech_clean = raw_clean.replace("alpha", "a").replace("bravo", "b").replace("charlie", "c")
-        speech_clean = speech_clean.replace("delta", "d").replace("echo", "e").replace("foxtrot", "f")
-        speech_clean = speech_clean.replace("golf", "g").replace("hotel", "h")
-
-        speech_clean = speech_clean.replace("pawn", "").replace("move", "").replace("play", "")
-        speech_clean = speech_clean.replace("knight", "n").replace("night", "n")
-        speech_clean = speech_clean.replace("bishop", "b").replace("rook", "r")
-        speech_clean = speech_clean.replace("queen", "q").replace("king", "k")
-        speech_clean = speech_clean.replace("captures", "x").replace("capture", "x")
-        speech_clean = speech_clean.replace("takes", "x").replace("take", "x")
-        speech_clean = speech_clean.replace("to", "")
-
-        speech_clean = speech_clean.replace("seefour", "c4").replace("seefive", "c5").replace("see4", "c4").replace("see5", "c5")
-        speech_clean = speech_clean.replace("before", "b4").replace("befour", "b4")
-        speech_clean = speech_clean.replace("d.four", "d4").replace("deefour", "d4").replace("deefive", "d5")
-        speech_clean = speech_clean.replace("e.four", "e4").replace("efour", "e4").replace("efive", "e5")
-        speech_clean = speech_clean.replace("eight", "a8").replace("eighty", "a8").replace("ate", "a8")
-        speech_clean = speech_clean.replace("f.four", "f4").replace("ffour", "f4").replace("ffive", "f5")
-        speech_clean = speech_clean.replace("g.four", "g4").replace("gfour", "g4")
-        speech_clean = speech_clean.replace("h.four", "h4").replace("hfour", "h4")
+            request.turn_result = "silence"
+            again = f"?heard={request.args['heard']}" if _heard() else ""
+            return make_twiml_response(f"<Say>I didn't hear anything. Let's try again.</Say><Redirect>/api/voice{again}</Redirect>")
 
     with app.app_context():
         _touch_call_log(phone_clean)
 
-        game = find_active_live_game(phone_clean)
+        with _live_games():
+            game = find_active_live_game(phone_clean)
+            if game and game.source == "voice_pvp":
+                return _friend_reply(game, phone_clean, digits, speech)
+        if _heard():  # their friend game has just ended; /api/voice tells them how
+            return make_twiml_response("<Redirect>/api/voice</Redirect>")
         if not game:
             return make_twiml_response("<Say>No active game found. Let's start over.</Say><Redirect>/api/voice</Redirect>")
 
         board = _board_from_pgn(game.pgn)
 
-        # ── Intent Detection (Package 1) ──
         if not digits:
-            intent_clean = speech.lower().replace(".", "").replace(",", "").replace("-", "")
-            # Normalize NATO phonetics and number formats for matching
-            intent_clean = intent_clean.replace("alpha", "a").replace("bravo", "b").replace("charlie", "c")
-            intent_clean = intent_clean.replace("delta", "d").replace("echo", "e").replace("foxtrot", "f")
-            intent_clean = intent_clean.replace("golf", "g").replace("hotel", "h")
-            intent_clean = intent_clean.replace("seefour", "c4").replace("seefive", "c5").replace("see4", "c4").replace("see5", "c5")
-            intent_clean = intent_clean.replace("before", "b4").replace("befour", "b4")
-            intent_clean = intent_clean.replace("d.four", "d4").replace("deefour", "d4").replace("deefive", "d5")
-            intent_clean = intent_clean.replace("e.four", "e4").replace("efour", "e4").replace("efive", "e5")
-            intent_clean = intent_clean.replace("eight", "a8").replace("eighty", "a8").replace("ate", "a8")
-            intent_clean = intent_clean.replace("f.four", "f4").replace("ffour", "f4").replace("ffive", "f5")
-            intent_clean = intent_clean.replace("g.four", "g4").replace("gfour", "g4")
-            intent_clean = intent_clean.replace("h.four", "h4").replace("hfour", "h4")
+            answer = _answer_board_question(game, board, phone_clean, speech)
+            if answer:
+                return _say_and_continue(answer)
 
-            # 1. Caller's pieces
-            if any(k in intent_clean for k in ("repeat", "position", "read the board", "my pieces")):
-                caller_color = chess.WHITE if (game.player_color or "white") == "white" else chess.BLACK
-                pieces_str = _pieces_to_speech(board, caller_color)
-                res_speech = f"Your pieces: {pieces_str}."
-                return make_twiml_response(f"<Redirect>/api/voice?msg={urllib.parse.quote(res_speech)}</Redirect>")
+        command, certain = speech_moves.command(speech) if speech else (None, False)
+        if command:
+            request.turn_result = "command"
 
-            # 2. Opponent's pieces
-            if any(k in intent_clean for k in ("opponent pieces", "opponents pieces", "opponent's pieces", "your pieces")):
-                bot_color = chess.BLACK if (game.player_color or "white") == "white" else chess.WHITE
-                pieces_str = _pieces_to_speech(board, bot_color)
-                res_speech = f"Opponent's pieces: {pieces_str}."
-                return make_twiml_response(f"<Redirect>/api/voice?msg={urllib.parse.quote(res_speech)}</Redirect>")
+        # An open question comes before keys and moves; only a plain command overrides it.
+        if not (command and certain):
+            answer = _answer_open_question(game, board, phone_clean, digits, speech)
+            if answer:
+                return answer
 
-            # 3. Square query (requires interrogative "what" or "which" and a square to avoid move hijacking)
-            if "what" in intent_clean or "which" in intent_clean or "whats" in intent_clean:
-                m = re.search(r'\b([a-h][1-8])\b', intent_clean)
-                if not m:
-                    m = re.search(r'([a-h][1-8])', intent_clean.replace(" ", ""))
-                if m:
-                    sq = m.group(1)
-                    res_speech = _square_query_to_speech(board, sq)
-                    return make_twiml_response(f"<Redirect>/api/voice?msg={urllib.parse.quote(res_speech)}</Redirect>")
+        if digits:
+            command, certain = digit_commands.get(digits), True
+            if not command:
+                return make_twiml_response("<Say>Invalid key. Press 1 to resign, 2 for a draw, or 3 for a takeback.</Say><Redirect>/api/voice</Redirect>")
 
-            # 4. Last move
-            if any(k in intent_clean for k in ("last move", "previous move", "what did you play", "what did you move")):
-                res_speech = _last_move_to_speech(board)
-                if board.move_stack:
-                    temp = board.copy()
-                    temp.pop()
-                    player_name = "White" if temp.turn == chess.WHITE else "Black"
-                    res_speech = f"Last move: {player_name} played {res_speech}."
-                return make_twiml_response(f"<Redirect>/api/voice?msg={urllib.parse.quote(res_speech)}</Redirect>")
+        if command and not certain:
+            heard = "" if command == "takeback" else f"I heard the word {command}. "
+            return _say_and_continue(heard + EXACT_WORDS[command])
 
-            # 5. Game status / material count difference
-            if any(k in intent_clean for k in ("whose turn", "status", "score", "material", "who to move")):
-                res_speech = _game_status_to_speech(board, game)
-                return make_twiml_response(f"<Redirect>/api/voice?msg={urllib.parse.quote(res_speech)}</Redirect>")
+        if command == "resign":
+            result = "0-1" if _caller_color(game, phone_clean) == "white" else "1-0"
+            return _end_game_for_caller(game, board, result, "resignation", phone_clean,
+                                        "You resigned. The game is over.", "You resigned.")
 
-            # 6. Spoken help menu
-            if any(k in intent_clean for k in ("help", "commands", "what can i say", "what commands")):
-                res_speech = "You can say a move like, knight to f3, or castle. You can also ask, repeat position, what's on e4, last move, whose turn, or say hint, resign, draw, or takeback."
-                return make_twiml_response(f"<Redirect>/api/voice?msg={urllib.parse.quote(res_speech)}</Redirect>")
+        if board.turn != (chess.WHITE if _caller_color(game, phone_clean) == "white" else chess.BLACK):
+            # Their last move was saved but Thara has not answered yet, e.g. a lost reply.
+            return make_twiml_response("<Redirect>/api/voice</Redirect>")
 
-            # 7. Engine hint — the forgiveness feature (bot games only, 3 per game)
-            if any(k in intent_clean for k in ("hint", "suggest a move", "what would you play", "what should i play", "help me out")):
-                if game.source != "voice_bot":
-                    res_speech = "Hints are only available in games against me, not against another player."
-                elif (game.hints_used or 0) >= 3:
-                    res_speech = "You've used all three hints for this game. You've got this — trust your calculation."
-                else:
-                    hint_san = None
-                    sf_path = find_stockfish()
-                    if sf_path:
-                        try:
-                            with chess.engine.SimpleEngine.popen_uci(sf_path) as engine:
-                                hint_res = engine.play(board, chess.engine.Limit(time=0.2))
-                                if hint_res.move:
-                                    hint_san = board.san(hint_res.move)
-                        except Exception as e:
-                            print(f"Hint engine error: {e}")
-                    if hint_san:
-                        game.hints_used = (game.hints_used or 0) + 1
-                        db.session.commit()
-                        left = 3 - game.hints_used
-                        plural = "hints" if left != 1 else "hint"
-                        res_speech = f"I would consider {_san_to_speech(hint_san)}. You have {left} {plural} left."
-                    else:
-                        res_speech = "Sorry, I can't calculate a hint right now. Trust your instincts."
-                return make_twiml_response(f"<Redirect>/api/voice?msg={urllib.parse.quote(res_speech)}</Redirect>")
+        if command == "draw":
+            return _offer_thara_a_draw(game, board, phone_clean)
 
-        # Check if we are waiting for an ambiguous move resolution
-        if game.pending_ambiguous_moves:
-            try:
-                choices_uci = json.loads(game.pending_ambiguous_moves)
-            except Exception:
-                choices_uci = []
-            
-            if choices_uci:
-                matched_uci_move = None
-                if digits:
-                    # A pending disambiguation menu must consume its own digit before it ever
-                    # reaches the generic resign(1)/draw(2)/takeback(3) shortcuts below — otherwise
-                    # pressing "1" to pick the first listed move instead resigns the game.
-                    if digits.isdigit():
-                        idx = int(digits) - 1
-                        if 0 <= idx < len(choices_uci):
-                            matched_uci_move = chess.Move.from_uci(choices_uci[idx])
-                    if not matched_uci_move:
-                        return make_twiml_response(
-                            "<Say>Invalid key for that choice. Please try again.</Say><Redirect>/api/voice</Redirect>"
-                        )
-                else:
-                    for uci in choices_uci:
-                        from_sq = uci[:2]
-                        if from_sq in speech_clean or uci in speech_clean:
-                            matched_uci_move = chess.Move.from_uci(uci)
-                            break
-
-                if matched_uci_move and matched_uci_move in board.legal_moves:
-                    played_san = board.san(matched_uci_move)
-                    board.push(matched_uci_move)
-                    _save_pgn(game, board)
-
-                    game.pending_ambiguous_moves = None
-                    db.session.commit()
-                    _bump_call_stats(moves=1)
-                    
-                    if board.is_game_over():
-                        res = board.result()
-                        game.result = res
-                        _finalize_pvp_game_acknowledgment(game, phone_clean)
-                        db.session.commit()
-                        return make_twiml_game_over_response(board, game, prefix=f"Ok, you played {_san_to_speech(played_san)}.")
-                    
-                    played_san_speech = _san_to_speech(played_san)
-                    say_msg = f"Ok, you played {played_san_speech}."
-                    if board.is_check():
-                        say_msg += ", check"
-                    
-                    if game.source == "voice_pvp":
-                        say_msg += " Waiting for your opponent."
-                    
-                    return make_twiml_response(f"<Redirect>/api/voice?msg={urllib.parse.quote(say_msg)}</Redirect>")
-                else:
-                    game.pending_ambiguous_moves = None
-                    db.session.commit()
-
-        if "resign" in raw_clean:
-            game.result = "0-1" if phone_clean == game.white_phone else "1-0"
-            _finalize_pvp_game_acknowledgment(game, phone_clean)
-            db.session.commit()
-            elo_msg = _update_game_elo(game, game.result)
-            res_msg = f"You resigned. The game is over.{elo_msg}"
-            send_postgame_sms(phone_clean, game.id, "You resigned.", len(board.move_stack))
-            twiml = f"""
-            <Say>{_xml_escape(res_msg)} Would you like to play another game?</Say>
-            <Gather input="dtmf speech" numDigits="1" action="/api/voice/play_again" timeout="5" speechTimeout="auto">
-                <Say>Say yes or press 1 to play again, or say no or hang up to end the call.</Say>
-            </Gather>
-            <Say>Thank you for playing ChessNow. Goodbye.</Say>
-            <Hangup/>
-            """
-            return make_twiml_response(twiml)
-
-        if "draw" in raw_clean:
-            if game.source == "voice_bot":
-                game.result = "1/2-1/2"
-                db.session.commit()
-                elo_msg = _update_game_elo(game, game.result)
-                res_msg = f"Draw agreed. The game is over.{elo_msg}"
-                send_postgame_sms(phone_clean, game.id, "Draw agreed.", len(board.move_stack))
-                twiml = f"""
-                <Say>{_xml_escape(res_msg)} Would you like to play another game?</Say>
-                <Gather input="dtmf speech" numDigits="1" action="/api/voice/play_again" timeout="5" speechTimeout="auto">
-                    <Say>Say yes or press 1 to play again, or say no or hang up to end the call.</Say>
-                </Gather>
-                <Say>Thank you for playing ChessNow. Goodbye.</Say>
-                <Hangup/>
-                """
-                return make_twiml_response(twiml)
-            if not game.draw_offered_by:
-                game.draw_offered_by = phone_clean
-                db.session.commit()
-                return make_twiml_response("<Say>Draw offer sent. Waiting for your opponent to respond.</Say><Redirect>/api/voice</Redirect>")
-            if game.draw_offered_by != phone_clean:
-                game.result = "1/2-1/2"
-                game.draw_offered_by = None
-                _finalize_pvp_game_acknowledgment(game, phone_clean)
-                db.session.commit()
-                elo_msg = _update_game_elo(game, game.result)
-                res_msg = f"Draw accepted. The game is over.{elo_msg}"
-                send_postgame_sms(phone_clean, game.id, "Draw accepted.", len(board.move_stack))
-                twiml = f"""
-                <Say>{_xml_escape(res_msg)} Would you like to play another game?</Say>
-                <Gather input="dtmf speech" numDigits="1" action="/api/voice/play_again" timeout="5" speechTimeout="auto">
-                    <Say>Say yes or press 1 to play again, or say no or hang up to end the call.</Say>
-                </Gather>
-                <Say>Thank you for playing ChessNow. Goodbye.</Say>
-                <Hangup/>
-                """
-                return make_twiml_response(twiml)
-            return make_twiml_response("<Say>You already offered a draw. Waiting for your opponent.</Say><Redirect>/api/voice</Redirect>")
-
-        turn_phone = game.white_phone if board.turn == chess.WHITE else game.black_phone
-        if turn_phone and turn_phone != phone_clean:
-            return make_twiml_response("<Say>It is not your turn yet.</Say><Redirect>/api/voice</Redirect>")
-
-        if "takeback" in raw_clean or "undo" in raw_clean:
-            if game.source == "voice_pvp":
-                return make_twiml_response("<Say>Takebacks are not supported in phone versus phone games yet.</Say><Redirect>/api/voice</Redirect>")
+        if command == "takeback":
+            position = board.copy()
             plies_to_undo = min(2, len(board.move_stack))
             for _ in range(plies_to_undo):
                 board.pop()
-            _save_pgn(game, board)
-            game.pending_promotion_uci = None
-            game.pending_ambiguous_moves = None
-            db.session.commit()
-            return make_twiml_response("<Redirect>/api/voice?msg=Move taken back.</Redirect>")
-
-        matched_move = None
-
-        if "castle" in raw_clean or raw_clean in ("oo", "ooo", "o-o", "o-o-o"):
-            want_queenside = "queenside" in raw_clean or "long" in raw_clean or raw_clean in ("ooo", "o-o-o")
-            for m in board.legal_moves:
-                if want_queenside and board.is_queenside_castling(m):
-                    matched_move = m
-                    break
-                if not want_queenside and board.is_kingside_castling(m):
-                    matched_move = m
-                    break
-
-        if not matched_move:
-            loose_clean = re.sub(r'^([a-h])[1-8]x([a-h][1-8]=?[qrbn]?)$', r'\1x\2', speech_clean)
-            for m in board.legal_moves:
-                san = board.san(m)
-                san_clean = san.lower().replace("x", "").replace("+", "").replace("#", "").replace("=", "")
-                san_lower = san.lower()
-                if speech_clean in (san_clean, san_lower) or loose_clean in (san_clean, san_lower):
-                    matched_move = m
-                    break
-
-        if not matched_move:
-            for m in board.legal_moves:
-                uci = m.uci()
-                if speech_clean == uci or speech_clean == uci[:4]:
-                    matched_move = m
-                    break
-
-        # Check for Pawn Promotion candidate (if no move matched yet)
-        if not matched_move:
-            promotion_candidates = []
-            for m in board.legal_moves:
-                if m.promotion is not None:
-                    uci = m.uci()
-                    from_sq = chess.square_name(m.from_square)
-                    to_sq = chess.square_name(m.to_square)
-                    if speech_clean in (to_sq, f"{from_sq}{to_sq}", uci[:4]):
-                        promotion_candidates.append(m)
-            
-            if len(promotion_candidates) > 0:
-                promo_m = promotion_candidates[0]
-                game.pending_promotion_uci = promo_m.uci()[:4]
-                db.session.commit()
-                
-                twiml = """
-                <Say>Your pawn reached the eighth rank. Which piece would you like? Say queen, rook, bishop, or knight.</Say>
-                <Gather input="dtmf speech" numDigits="1" action="/api/voice/process_promotion" timeout="5" speechTimeout="auto">
-                    <Say>Say queen, rook, bishop, or knight. Or press 1 for queen, 2 for rook, 3 for bishop, 4 for knight.</Say>
-                </Gather>
-                <Redirect>/api/voice</Redirect>
-                """
-                return make_twiml_response(twiml)
-
-        # Check for Ambiguous Moves (if no move matched yet)
-        if not matched_move:
-            piece, target_sq = _parse_piece_and_target(speech_clean)
-            if piece and target_sq:
-                matching_moves = []
-                for m in board.legal_moves:
-                    piece_at = board.piece_at(m.from_square)
-                    if piece_at and piece_at.piece_type == piece:
-                        dest_sq = chess.square_name(m.to_square)
-                        if dest_sq == target_sq:
-                            matching_moves.append(m)
-                
-                if len(matching_moves) > 1:
-                    game.pending_ambiguous_moves = json.dumps([m.uci() for m in matching_moves])
-                    db.session.commit()
-                    
-                    sq_names = [chess.square_name(m.from_square) for m in matching_moves]
-                    sq_speech = [f"{sq[0]} {sq[1]}" for sq in sq_names]
-                    
-                    piece_names = {
-                        chess.KNIGHT: "knight",
-                        chess.BISHOP: "bishop",
-                        chess.ROOK: "rook",
-                        chess.QUEEN: "queen",
-                        chess.KING: "king",
-                        chess.PAWN: "pawn"
-                    }
-                    piece_name = piece_names[piece]
-                    choices_str = " or the one on ".join(sq_speech)
-                    
-                    twiml = f"""
-                    <Say>Which {_xml_escape(piece_name)}? The one on {_xml_escape(choices_str)}?</Say>
-                    <Gather input="dtmf speech" numDigits="1" action="/api/voice/process_move" timeout="5" speechTimeout="auto" hints="{CHESS_VOCABULARY_HINTS}">
-                        <Say>Say the starting square, like {_xml_escape(sq_names[0])} or {_xml_escape(sq_names[1])}.</Say>
-                    </Gather>
-                    <Redirect>/api/voice</Redirect>
-                    """
-                    return make_twiml_response(twiml)
-                elif len(matching_moves) == 1:
-                    candidate_move = matching_moves[0]
-                    san = board.san(candidate_move)
-                    game.pending_confirmation_uci = candidate_move.uci()
-                    db.session.commit()
-                    _bump_call_stats(confirms=1)
-                    
-                    twiml = f"""
-                    <Say>I heard {_xml_escape(_san_to_speech(san))}. Press 1 or say yes to play it, or say no to try again.</Say>
-                    <Gather input="dtmf speech" numDigits="1" action="/api/voice/confirm_move" timeout="5" speechTimeout="auto" hints="yes, no, play, cancel, try again">
-                        <Say>Press 1 or say yes to play it, or say no to try again.</Say>
-                    </Gather>
-                    <Redirect>/api/voice</Redirect>
-                    """
-                    return make_twiml_response(twiml)
-
-        if matched_move:
-            played_san = board.san(matched_move)
-            board.push(matched_move)
-            _save_pgn(game, board)
-            _bump_call_stats(moves=1)
-            if game.draw_offered_by:
+            with _live_games():
+                if not _still_at(game, position):
+                    return make_twiml_response("<Redirect>/api/voice?resume=1</Redirect>")
+                _save_pgn(game, board)
+                _clear_pending(game)
                 game.draw_offered_by = None
                 db.session.commit()
+            return _say_and_continue("Move taken back.")
 
-            if board.is_game_over():
-                res = board.result()
-                game.result = res
-                _finalize_pvp_game_acknowledgment(game, phone_clean)
-                db.session.commit()
-                return make_twiml_game_over_response(board, game, prefix=f"Ok, you played {_san_to_speech(played_san)}.")
+        reading = speech_moves.interpret(speech, board)
+        if reading.moves:
+            return _follow_interpretation(game, board, phone_clean, reading)
+        if reading.kind == "unknown":
+            answer = _agent_in_game(game, board, phone_clean, speech)
+            if answer:
+                return answer
 
-            played_san_speech = _san_to_speech(played_san)
-            say_msg = f"Ok, you played {played_san_speech}."
-            if board.is_check():
-                say_msg += ", check"
-            
-            if game.source == "voice_pvp":
-                say_msg += " Waiting for your opponent."
-            
-            return make_twiml_response(f"<Redirect>/api/voice?msg={urllib.parse.quote(say_msg)}</Redirect>")
+        _bump_call_stats(retries=1)
+        if len(speech.split()) > 6:  # talk in the room rather than a move
+            say_msg = "Sorry, I didn't hear a move. Let's try again."
         else:
-            _bump_call_stats(retries=1)
             say_msg = f"Sorry, {speech} is not a legal move. Let's try again."
-
-        twiml = f"""
-        <Say>{_xml_escape(say_msg)}</Say>
-        <Redirect>/api/voice</Redirect>
-        """
-        return make_twiml_response(twiml)
+        return make_twiml_response(f"<Say>{_xml_escape(say_msg)}</Say><Redirect>/api/voice</Redirect>")
 
 
 @app.route("/api/voice/process_promotion", methods=["POST"])
-@twilio_webhook
-def process_voice_promotion():
-    from_phone = request.form.get("From", "")
-    phone_clean = "".join(filter(str.isdigit, from_phone))
-    if not phone_clean:
-        phone_clean = "test_phone"
-
-    digits = request.form.get("Digits", "").strip()
-    speech = request.form.get("SpeechResult", "").strip().lower()
-
-    choice = None
-    if digits == "1" or "queen" in speech or "q" in speech:
-        choice = "q"
-    elif digits == "2" or "rook" in speech or "r" in speech:
-        choice = "r"
-    elif digits == "3" or "bishop" in speech or "b" in speech:
-        choice = "b"
-    elif digits == "4" or "knight" in speech or "n" in speech:
-        choice = "n"
-
-    with app.app_context():
-        game = find_active_live_game(phone_clean)
-        if not game or not game.pending_promotion_uci:
-            return make_twiml_response("<Say>Sorry, I couldn't find your pending promotion. Let's try again.</Say><Redirect>/api/voice</Redirect>")
-
-        if not choice:
-            twiml = """
-            <Say>Invalid choice. Please say queen, rook, bishop, or knight. Or press 1 for queen, 2 for rook, 3 for bishop, 4 for knight.</Say>
-            <Gather input="dtmf speech" numDigits="1" action="/api/voice/process_promotion" timeout="5" speechTimeout="auto">
-                <Say>Say queen, rook, bishop, or knight.</Say>
-            </Gather>
-            <Redirect>/api/voice</Redirect>
-            """
-            return make_twiml_response(twiml)
-
-        full_uci = f"{game.pending_promotion_uci}{choice}"
-        board = _board_from_pgn(game.pgn)
-        move = chess.Move.from_uci(full_uci)
-        
-        if move in board.legal_moves:
-            played_san = board.san(move)
-            board.push(move)
-            _save_pgn(game, board)
-            _bump_call_stats(moves=1)
-            pending_uci = game.pending_promotion_uci
-            game.pending_promotion_uci = None
-            db.session.commit()
-            
-            piece_names = {"q": "Queen", "r": "Rook", "b": "Bishop", "n": "Knight"}
-            confirm_piece = piece_names[choice]
-            
-            dest_sq = pending_uci[-2:]
-            dest_sq_speech = f"{dest_sq[0]} {dest_sq[1]}"
-            say_msg = f"Ok, you promoted to {confirm_piece} on {dest_sq_speech}."
-            if board.is_check():
-                say_msg += ", check"
-            
-            return make_twiml_response(f"<Redirect>/api/voice?msg={urllib.parse.quote(say_msg)}</Redirect>")
-        else:
-            game.pending_promotion_uci = None
-            db.session.commit()
-            return make_twiml_response("<Say>That move is no longer legal. Let's try again.</Say><Redirect>/api/voice</Redirect>")
-
-
 @app.route("/api/voice/confirm_move", methods=["POST"])
-@twilio_webhook
-def voice_confirm_move():
-    """Handles confirmation of fallback-parsed moves (low confidence)."""
-    from_phone = request.values.get("From", "")
-    phone_clean = "".join(filter(str.isdigit, from_phone))
-    if not phone_clean:
-        phone_clean = "test_phone"
+@voice_caller
+def voice_answer_question():
+    """Answers to "Which piece would you like?" and "I heard ..., yes or no?".
 
-    digits = request.values.get("Digits", "").strip()
-    speech = request.values.get("SpeechResult", "").strip().lower()
-
-    is_yes = (digits == "1") or ("yes" in speech) or ("yeah" in speech) or ("sure" in speech) or ("play" in speech)
-    is_no = (digits == "2") or ("no" in speech) or ("cancel" in speech) or ("try again" in speech)
-
-    with app.app_context():
-        _touch_call_log(phone_clean)
+    The open question is stored on the game, so the shared handler settles it. If it
+    is already gone, stop here: this key press must not be read as a command.
+    """
+    phone_clean = request.caller_phone
+    with _live_games():
         game = find_active_live_game(phone_clean)
-        if not game or not game.pending_confirmation_uci:
-            return make_twiml_response("<Say>Sorry, I couldn't find your pending move. Let's try again.</Say><Redirect>/api/voice</Redirect>")
+        open_question = game and _pending_moves(game, _board_from_pgn(game.pgn), phone_clean)[0]
+        if not open_question and _heard():
+            return make_twiml_response("<Redirect>/api/voice</Redirect>")
+    if not open_question:
+        return make_twiml_response("<Say>Sorry, I couldn't find your pending move. Let's try again.</Say><Redirect>/api/voice</Redirect>")
+    return process_voice_move()
 
+
+# ── Puzzles and lessons by phone ──
+# A caller without an open game chooses what to do. The row in Practice holds the puzzle or lesson;
+# every answer address carries its step, so a repeated request can't count twice.
+_library = puzzles.load()
+PRACTICE_QUIET_SECONDS = 30
+PRACTICE_QUIET_MAX = 3       # quiet spells in a row, then the call ends
+PRACTICE_RESUME_HOURS = 1    # after a dropped call it is offered again for this long
+PRACTICE_HINTS = "hint, repeat, show me the answer, skip, stop, stalemate, " + CHESS_VOCABULARY_HINTS
+GOODBYE = "<Say>Thank you for playing ChessNow. Goodbye.</Say><Hangup/>"
+
+
+def _wanted(speech):
+    """"game", "puzzle" or "lesson" if the caller asked for one, "none" if they declined it, else None."""
+    words = re.sub(r"[^a-z' ]", " ", speech.lower().replace("\u2019", "'")).split()
+    for item, names in (("puzzle", ("puzzle", "puzzles")), ("lesson", ("lesson", "lessons", "learn")),
+                        ("game", ("game", "games"))):
+        at = next((i for i, w in enumerate(words) if w in names), None)
+        if at is None:
+            continue
+        # "no, a puzzle" asks for one; "no more puzzles" and "I don't want a puzzle" do not
+        if {"don't", "dont", "not", "never", "stop"} & set(words[:at]) or words[at - 1:at] == ["no"] \
+                or "no more" in " ".join(words[:at]) or "no other" in " ".join(words[:at]):
+            return "none"
+        return item
+    return None
+
+
+def _choices():
+    return ["game"] + (["puzzle"] if _library else []) + ["lesson"]
+
+
+def _choice_question():
+    choices = _choices()
+    names, keys = [f"a {c}" for c in choices], [str(i + 1) for i in range(len(choices))]
+    return (f"Would you like {', '.join(names[:-1])} or {names[-1]}? Press {', '.join(keys[:-1])} or {keys[-1]}.")
+
+
+def _menu_prompt(question, after="", asked=0):
+    """Ask what to do next. `after` says what the answer "yes" means."""
+    query = f"after={after}&amp;asked={asked + 1}"
+    quiet = {"": f"<Redirect>/api/voice/menu?{query}</Redirect>", "resume": "<Redirect>/api/voice/practice</Redirect>",
+             "new": "<Redirect>/api/voice?calibrated=1</Redirect>"}
+    silence = quiet.get(after, GOODBYE)
+    return make_twiml_response(f"""
+    <Gather input="dtmf speech" numDigits="1" action="/api/voice/menu?{query}" timeout="6" speechTimeout="auto" hints="game, puzzle, lesson, play, yes, no, another one">
+        <Say>{_xml_escape(question)}</Say>
+    </Gather>
+    {silence}
+    """)
+
+
+def _first_question(phone_clean, is_new):
+    """What a caller without an open game hears first."""
+    row = db.session.get(Practice, phone_clean)
+    fresh = _now() - timedelta(hours=PRACTICE_RESUME_HOURS)
+    unfinished = row and not row.result and row.updated_at > fresh and _practice_exists(row)
+    if unfinished and row.call_sid == request.call_sid and "resume" in request.values:
+        return make_twiml_response("<Redirect>/api/voice/practice</Redirect>")  # the page lost the connection
+    if unfinished and row.call_sid != request.call_sid:
+        return _menu_prompt(f"Welcome back! Shall we go on with your {row.kind}?", after="resume")
+    welcome = ""
+    if "back" not in request.args:  # already on the line
+        user = db.session.get(User, phone_clean)
+        new = is_new and not (user and user.lessons_done) and not db.session.execute(select(PuzzleResult.caller).filter_by(caller=phone_clean)).first()
+        welcome = "Welcome to ChessNow! I'm Thara, your chess companion." if new else "Welcome back!"
+        if _is_guest(phone_clean):
+            welcome += " Your number is hidden, so games are not rated and end with the call."
+    return _menu_prompt(f"{welcome} {_choice_question()}".strip())
+
+
+def _now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+@app.route("/api/voice/menu", methods=["POST"])
+@voice_caller
+def voice_menu():
+    """The answer to "a game, a puzzle or a lesson?", also after one of them."""
+    phone_clean = request.caller_phone
+    digits = request.values.get("Digits", "").strip()
+    speech = request.values.get("SpeechResult", "").strip()
+    after = request.args.get("after", "")
+    asked = request.args.get("asked", 1, type=int)
+    _touch_call_log(phone_clean)
+
+    # What "yes" means here
+    offered = {"game": "game", "puzzle": "puzzle", "lesson": "lesson", "new": "lesson", "resume": "resume"}.get(after)
+    row = db.session.get(Practice, phone_clean) if after in ("lesson", "resume") else None
+    wanted = _wanted(speech)
+    if after == "resume" and row and wanted == row.kind:
+        wanted = "resume"
+    if digits and after in ("puzzle", "lesson", "new", "resume"):
+        wanted = {"1": offered, "2": "none"}.get(digits)
+    elif digits:
+        wanted = dict(zip("123", _choices())).get(digits)
+    elif after == "new" and not wanted and "play" in speech.lower():
+        wanted = "game"
+    elif speech and not wanted:
+        answer = speech_moves.yes_no(speech, extra_yes=("again", "another", "ok", "okay", "please", "continue"))
+        if answer is not None and (after or not answer):
+            wanted = offered if answer else "none"
+        elif re.search(r"\bplay\b", speech, re.IGNORECASE):
+            wanted = "game"
+        elif {"stop", "goodbye", "bye", "quit"} & set(speech.lower().strip(".!").split()):
+            wanted = "none"
+
+    if wanted == "resume":
+        return make_twiml_response("<Redirect>/api/voice/practice</Redirect>")
+    if wanted == "lesson":
+        follows = int(row.item) + 1 if after == "lesson" and row and row.kind == "lesson" else None
+        return _new_lesson(phone_clean, lessons.asked_for(speech) or follows)
+    if wanted == "puzzle" and _library:
+        return _new_puzzle(phone_clean)
+    if wanted == "puzzle":
+        return _menu_prompt("Sorry, I can't find my puzzles right now. Would you like to play a game?", after="game")
+    if after == "new" and wanted in ("game", "none"):  # their strength is known already
+        return make_twiml_response("<Redirect>/api/voice?calibrated=1</Redirect>")
+    if wanted == "game":
+        return _new_game(phone_clean)
+    if wanted == "none" and after == "resume":
+        with _live_games():
+            _forget_practice(Practice.caller == phone_clean)
+            db.session.commit()
+        return make_twiml_response("<Redirect>/api/voice?back=1</Redirect>")
+    if wanted == "none" and after in ("puzzle", "lesson"):
+        return make_twiml_response("<Say>Okay.</Say><Redirect>/api/voice?back=1</Redirect>")
+    if wanted == "none":
+        return make_twiml_response(GOODBYE)
+
+    # Nothing, or nothing I understood
+    if asked >= 2:
+        if after == "new":
+            return make_twiml_response("<Redirect>/api/voice?calibrated=1</Redirect>")
+        return make_twiml_response(GOODBYE) if after else _new_game(phone_clean)
+    sorry = "Sorry, I didn't catch that. " if speech or digits else ""
+    if speech or digits:
+        _bump_call_stats(retries=1)
+    question = {"puzzle": "Say yes for another puzzle, or no to stop.",
+                "lesson": "Say yes for the next lesson, or no to stop.",
+                "new": "Say lesson, or say play.",
+                "game": "Say yes for a game, or no to stop.",
+                "resume": f"Say yes to go on with your {row.kind if row else 'puzzle'}, or no to stop."}.get(after, _choice_question())
+    return _menu_prompt(sorry + question, after=after, asked=asked)
+
+
+def _new_game(phone_clean):
+    """Start a game against Thara, unless a friend's challenge has come in."""
+    with _live_games():
+        game = find_active_live_game(phone_clean)
+        if game and game.source == "voice_bot":
+            _abort_game(game)
+            db.session.commit()
+        if game and game.source == "voice_pvp":
+            return make_twiml_response("<Redirect>/api/voice</Redirect>")
+    return make_twiml_response("<Redirect>/api/voice?start=game</Redirect>")
+
+
+def _forget_practice(*of_caller):
+    """Delete practice rows. Takes a filter for Practice and, if given, one for PuzzleResult."""
+    for model, which in zip((Practice, PuzzleResult), of_caller):
+        db.session.execute(db.delete(model).where(which))
+
+
+def _caller_user(phone_clean):
+    user = db.session.get(User, phone_clean)
+    if not user:
+        user = User(phone_number=phone_clean)
+        db.session.add(user)
+    return user
+
+
+def _practice_exists(row):
+    if row.kind == "lesson":
+        return row.item.isdigit() and 1 <= int(row.item) <= len(lessons.LESSONS) \
+            and (row.result or row.ply < len(lessons.LESSONS[int(row.item) - 1].steps))
+    return row.item in _library
+
+
+def _start_practice(phone_clean, kind, item):
+    """Replace the caller's puzzle or lesson. Needs the live-games lock."""
+    row = db.session.get(Practice, phone_clean)
+    # An address from an earlier one must not fit this one
+    step = row.step + 1 if row else random.randrange(1, 10**6)
+    if row:
+        db.session.delete(row)
+        db.session.flush()
+    row = Practice(caller=phone_clean, call_sid=request.call_sid, kind=kind, item=item, ply=0,
+                   step=step, wrong=0, hints=0, updated_at=_now())
+    db.session.add(row)
+    db.session.commit()
+    return row
+
+
+def _new_puzzle(phone_clean, before="Here is a puzzle.", theme=None):
+    """Read out the next puzzle at the caller's level, if possible one with this theme."""
+    with _live_games():
+        # Hidden callers whose "call ended" message never came
+        old = _now() - timedelta(days=1)
+        _forget_practice(and_(Practice.caller.like("guest#_%", escape="#"), Practice.updated_at < old),
+                         and_(PuzzleResult.caller.like("guest#_%", escape="#"), PuzzleResult.created_at < old))
+        user = _caller_user(phone_clean)
+        if user.puzzle_level is None:
+            user.puzzle_level = puzzles.start_level(user.elo)
+        seen = set(db.session.execute(select(PuzzleResult.puzzle_id).filter_by(caller=phone_clean)).scalars())
+        themed = {i: p for i, p in _library.items() if theme in p.themes and i not in seen} if theme else {}
+        puzzle = puzzles.choose(themed or _library, user.puzzle_level, seen)
+        row = _start_practice(phone_clean, "puzzle", puzzle.id)
+        first = not seen
+        say = f"{before} {_puzzle_position(row)}"
+        if first:
+            say += " You can say hint, repeat, or stop."
+        return _practice_say(row, say)
+
+
+def _puzzle_position(row):
+    puzzle = _library[row.item]
+    board = puzzles.position(puzzle, row.ply)
+    you = "White" if board.turn == chess.WHITE else "Black"
+    check = ", and you are in check" if board.is_check() else ""
+    return (f"White has: {_pieces_to_speech(board, chess.WHITE)}. Black has: {_pieces_to_speech(board, chess.BLACK)}. "
+            f"You are {you}{check}. Find the best move. Take your time.")
+
+
+def _practice_say(row, message, quiet=0, first=None):
+    """Speak, then wait for the next answer. After a finished puzzle or lesson, offer the next.
+    `first` replaces the wording of the open question this once."""
+    if row.result and row.kind == "lesson":
+        following = int(row.item) + 1
+        if following > len(lessons.LESSONS):
+            return _menu_prompt(f"{message} Would you like to play a game?".strip(), after="game")
+        return _menu_prompt(f"{message} Shall we go on with lesson {following}, {lessons.LESSONS[following - 1].title}?".strip(),
+                            after="lesson")
+    if row.result:
+        return _menu_prompt(f"{message} Another one?".strip(), after="puzzle")
+    hints = PRACTICE_HINTS
+    if row.question:
+        kind, ucis = json.loads(row.question)
+        moves = [chess.Move.from_uci(u) for u in ucis]
+        question, reminder = _question_words(kind, _practice_board(row), moves)
+        message, hints = (f"{message} {first or question}".strip() if not quiet else reminder), QUESTION_HINTS[kind]
+    return make_twiml_response(f"""
+    <Say>{_xml_escape(message)}</Say>
+    <Gather input="dtmf speech" numDigits="1" action="/api/voice/practice/answer?step={row.step}" timeout="{PRACTICE_QUIET_SECONDS}" speechTimeout="auto" hints="{hints}"/>
+    <Redirect>/api/voice/practice?quiet={quiet + 1}</Redirect>
+    """)
+
+
+def _practice_board(row):
+    if row.kind == "lesson":
+        fen = _lesson_step(row).fen
+        return chess.Board(fen) if fen else None
+    return puzzles.position(_library[row.item], row.ply)
+
+
+def _practice_task(row):
+    """The puzzle's position, or what the lesson asks now."""
+    return _lesson_step(row).text if row.kind == "lesson" else _puzzle_position(row)
+
+
+def _open_practice(phone_clean):
+    """(the caller's puzzle or lesson, None), or (None, reply) if they have to go elsewhere first.
+    Needs the live-games lock."""
+    game = find_active_live_game(phone_clean)
+    if game and game.source == "voice_pvp":
         board = _board_from_pgn(game.pgn)
-        move_uci = game.pending_confirmation_uci
-        
-        # Clear it immediately so it doesn't linger
-        game.pending_confirmation_uci = None
-        db.session.commit()
+        if (board.turn == chess.WHITE) == (_caller_color(game, phone_clean) == "white"):
+            news = f"{_friend_name(game, phone_clean)} has moved." if board.move_stack else "A friend has challenged you."
+            return None, make_twiml_response(
+                f"<Say>{_xml_escape(news)} Let's go to your game.</Say><Redirect>/api/voice</Redirect>")
+    row = db.session.get(Practice, phone_clean)
+    if not row or not _practice_exists(row):
+        return None, make_twiml_response("<Redirect>/api/voice?back=1</Redirect>")
+    row.call_sid, row.updated_at = request.call_sid, _now()
+    db.session.commit()
+    return row, None
 
-        if is_yes:
-            move = chess.Move.from_uci(move_uci)
-            if move in board.legal_moves:
-                played_san = board.san(move)
-                board.push(move)
-                _save_pgn(game, board)
-                _bump_call_stats(moves=1)
 
-                if board.is_game_over():
-                    res = board.result()
-                    game.result = res
-                    _finalize_pvp_game_acknowledgment(game, phone_clean)
-                    db.session.commit()
-                    return make_twiml_game_over_response(board, game, prefix=f"Ok, you played {_san_to_speech(played_san)}.")
+@app.route("/api/voice/practice", methods=["POST"])
+@voice_caller
+def voice_practice():
+    """Say where the puzzle or lesson stands: after a pause, a dropped call or an error."""
+    phone_clean = request.caller_phone
+    quiet = request.args.get("quiet", 0, type=int)
+    _touch_call_log(phone_clean)
+    with _live_games():
+        row, elsewhere = _open_practice(phone_clean)
+        if elsewhere:
+            return elsewhere
+        if quiet >= PRACTICE_QUIET_MAX:
+            return make_twiml_response(f"<Say>I'll keep your {row.kind} for an hour. Call back to go on. Goodbye.</Say><Hangup/>")
+        if quiet:
+            return _practice_say(row, "Still thinking? Say repeat, or hint, or take your time.", quiet)
+        return _practice_say(row, "" if row.result else _practice_task(row))
 
-                played_san_speech = _san_to_speech(played_san)
-                say_msg = f"Ok, you played {played_san_speech}."
-                if board.is_check():
-                    say_msg += ", check"
-                
-                if game.source == "voice_pvp":
-                    say_msg += " Waiting for your opponent."
-                
-                db.session.commit()
-                return make_twiml_response(f"<Redirect>/api/voice?msg={urllib.parse.quote(say_msg)}</Redirect>")
-            else:
-                return make_twiml_response("<Say>That move is no longer legal. Let's try again.</Say><Redirect>/api/voice</Redirect>")
+
+@app.route("/api/voice/practice/answer", methods=["POST"])
+@voice_caller
+def voice_practice_answer():
+    phone_clean = request.caller_phone
+    digits = request.values.get("Digits", "").strip()
+    speech = request.values.get("SpeechResult", "").strip()
+    _touch_call_log(phone_clean)
+    with _live_games():
+        row, elsewhere = _open_practice(phone_clean)
+        if elsewhere:
+            return elsewhere
+        if row.result or request.args.get("step", type=int) != row.step:  # a repeated request
+            if row.result:
+                return _practice_say(row, "")
+            return _practice_say(row, _practice_task(row) if row.kind == "lesson" else "What is your move?")
+        if not digits and not speech:
+            request.turn_result = "silence"
+            return _practice_say(row, "I didn't hear anything. Say your answer, or say repeat.")
+        answer = _practice_judge(row, phone_clean, digits, speech)
+        if answer:
+            return answer
+        kind, item, step = row.kind, row.item, row.step
+        if kind == "puzzle":
+            allowed = agent.PUZZLE
         else:
-            # Caller rejected the low-confidence guess — the original parse was wrong.
+            allowed = agent.LESSON_MOVE if isinstance(_lesson_step(row), lessons.Move) else agent.LESSON_QUESTION
+
+    # The rules found nothing. Ask the AI without the lock, then make sure nothing has changed.
+    choice = agent.choose(speech, kind, allowed, request.call_sid)
+    with _live_games():
+        row, elsewhere = _open_practice(phone_clean)
+        if elsewhere:
+            return elsewhere
+        if row.result or (row.kind, row.item, row.step) != (kind, item, step):
+            return _practice_say(row, "" if row.result else _practice_task(row))
+        answer = _agent_in_practice(row, phone_clean, choice) if choice else None
+        if answer:
+            return answer
+        _bump_call_stats(retries=1)
+        if choice and choice.action == "again":
+            return _practice_say(row, AGENT_LOST)
+        return _practice_say(row, "Sorry, I didn't catch that. Say repeat to hear it again, or say hint."
+                             if row.kind == "lesson" else
+                             "Sorry, I didn't catch that. Say a move, or say hint, repeat or stop.")
+
+
+def _practice_judge(row, phone_clean, digits, speech):
+    """The reply to an answer, or None if the rules don't understand it. Needs the live-games lock."""
+    return (_lesson_answer if row.kind == "lesson" else _puzzle_answer)(row, phone_clean, digits, speech)
+
+
+def _agent_in_practice(row, phone_clean, choice):
+    """Do what the AI chose in a puzzle or lesson. None if that isn't possible. Needs the live-games lock."""
+    board = _practice_board(row)
+    if choice.action == "move":
+        move = agent.one_move(choice.detail, board)
+        if not move:
+            return None
+        row.step += 1
+        row.question = json.dumps(["confirm", [move.uci()]])
+        db.session.commit()
+        _bump_call_stats(confirms=1)
+        return _practice_say(row, "", first=_did_you_mean(board, move))
+    if choice.action == "again":
+        return None
+    request.turn_result = "command"
+    if choice.action == "hint":
+        row.step += 1
+        row.question = json.dumps(["hint", []])
+        db.session.commit()
+        return _practice_say(row, "")
+    if choice.action == "last_move":
+        last = f"The last move was {_last_move_to_speech(board)}." if board.move_stack else _last_move_to_speech(board)
+        return _practice_say(row, f"{last} What is your move?")
+    if choice.action == "turn":
+        return _practice_say(row, f"It's your turn, and you are {'White' if board.turn else 'Black'}. What is your move?")
+    words = {"read": "repeat", "square": f"what's on {choice.detail}"}.get(choice.action) or AGENT_WORDS[choice.action]
+    return _practice_judge(row, phone_clean, "", words)
+
+
+def _puzzle_command(speech):
+    """What the caller asked for, if it was not a move."""
+    words = set(re.sub(r"[^a-z ]", " ", speech.lower()).split())
+    for name, any_of in (("hint", {"hint", "clue"}), ("show", {"answer", "solution", "show"}),
+                         ("repeat", {"repeat", "position", "board"}), ("skip", {"skip", "next"}),
+                         ("stop", {"stop", "menu", "quit", "exit", "goodbye", "bye"}), ("help", {"help", "commands"})):
+        if words & any_of:
+            return name
+    if "give up" in speech.lower():
+        return "show"
+    return None
+
+
+def _practice_settle(row, board, digits, speech):
+    """Use an answer to settle "did you mean ...?" and the like. None if it was a command instead."""
+    if not digits and _puzzle_command(speech):
+        row.question = None
+        return None
+    kind, ucis = json.loads(row.question)
+    if kind == "hint":
+        reading = speech_moves.interpret(speech, board) if speech and board else None
+        if reading and reading.moves:
+            row.question = None
+            return _practice_reading(row, board, reading)
+        wanted = _wants_hint(digits, speech)
+        if wanted is None:
             _bump_call_stats(retries=1)
-            return make_twiml_response("<Say>Okay, let's try again.</Say><Redirect>/api/voice</Redirect>")
+            return _practice_say(row, "Sorry, I didn't catch that.")
+        _puzzle_step(row)
+        if wanted:
+            return _practice_judge(row, row.caller, "", "hint")
+        request.turn_result = "command"
+        return _practice_say(row, "Okay. " + ("What is your move?" if row.kind == "puzzle" else _practice_task(row)))
+    changed, chosen, refused = _settle_question(kind, [chess.Move.from_uci(u) for u in ucis], board, digits, speech)
+    if changed:
+        return _practice_reading(row, board, changed)
+    if chosen:
+        return _practice_reading(row, board, speech_moves.Interpretation("play" if len(chosen) == 1 else "promotion", chosen))
+    _bump_call_stats(retries=1)
+    if refused:
+        _puzzle_step(row)
+        return _practice_say(row, "Okay, let's try again. What is your move?")
+    return _practice_say(row, "Sorry, I didn't catch that.")
 
 
-@app.route("/api/voice/play_again", methods=["POST"])
-@twilio_webhook
-def voice_play_again():
-    from_phone = request.form.get("From", "")
-    phone_clean = "".join(filter(str.isdigit, from_phone))
-    if not phone_clean:
-        phone_clean = "test_phone"
+def _puzzle_answer(row, phone_clean, digits, speech):
+    """Act on one answer to a puzzle, or None if it wasn't understood. Needs the live-games lock."""
+    puzzle = _library[row.item]
+    board = _practice_board(row)
 
-    digits = request.form.get("Digits", "").strip()
-    speech = request.form.get("SpeechResult", "").strip().lower()
-
-    if digits == "1" or "yes" in speech or "yeah" in speech or "sure" in speech or "play" in speech or "again" in speech:
-        with app.app_context():
-            game = find_active_live_game(phone_clean)
-            if game:
-                game.result = "aborted"
-                db.session.commit()
-        return make_twiml_response("<Say>Starting a new game.</Say><Redirect>/api/voice</Redirect>")
+    if row.question:
+        settled = _practice_settle(row, board, digits, speech)
+        if settled:
+            return settled
+        command = _puzzle_command(speech)
     else:
-        return make_twiml_response("<Say>Thank you for playing ChessNow. Goodbye.</Say><Hangup/>")
+        command = {"1": "repeat", "2": "hint", "3": "show", "4": "stop"}.get(digits) if digits else None
+        if digits and not command:
+            return _practice_say(row, "Press 1 to repeat, 2 for a hint, 3 for the answer, or 4 to stop.")
+
+    if speech and not command:
+        named = speech_moves.squares(speech)
+        asks = {"what", "what's", "whats", "which"} & set(speech.lower().replace("\u2019", "'").split())
+        if asks and named:
+            request.turn_result = "command"
+            return _practice_say(row, _square_query_to_speech(board, named[0]) + ". What is your move?")
+        reading = speech_moves.interpret(speech, board)
+        if reading.moves:
+            return _practice_reading(row, board, reading)
+        command = _puzzle_command(speech)
+        if not command:
+            wanted = _wanted(speech)
+            if wanted in ("game", "none"):
+                command = "stop"
+            elif wanted == "puzzle":
+                command = "skip"
+            elif wanted == "lesson":
+                return _new_lesson(phone_clean, lessons.asked_for(speech))
+            elif reading.kind == "illegal":
+                _bump_call_stats(retries=1)
+                return _practice_say(row, "That isn't legal here. Try again.")
+            else:
+                return None
+
+    request.turn_result = "command"
+    if command == "repeat":
+        db.session.commit()
+        return _practice_say(row, _puzzle_position(row))
+    if command == "help":
+        db.session.commit()
+        return _practice_say(row, "Say your move, like knight to f 3. You can also say: repeat, hint, show me the answer, "
+                                  "next puzzle, what's on e 4, or stop.")
+    if command == "skip":  # not finished, but it should not come straight back
+        _record_puzzle(phone_clean, row.item, "skipped")
+        return _new_puzzle(phone_clean)
+    if command == "stop":
+        db.session.delete(row)
+        db.session.commit()
+        return make_twiml_response("<Say>Okay.</Say><Redirect>/api/voice?back=1</Redirect>")
+
+    best = chess.Move.from_uci(puzzle.moves[row.ply])
+    if command == "hint":
+        row.hints += 1
+        _puzzle_step(row)
+        piece = chess.piece_name(board.piece_type_at(best.from_square))
+        if row.hints == 1:
+            here = chess.square_name(best.from_square)
+            return _practice_say(row, f"Look at your {piece} on {here}. What is your move?")
+        return _practice_say(row, f"Move your {piece} to {chess.square_name(best.to_square)}. Say the whole move.")
+
+    said = []  # show the answer
+    for uci in puzzle.moves[row.ply:]:
+        move = chess.Move.from_uci(uci)
+        said.append(_san_to_speech(board.san(move)))
+        board.push(move)
+    answer = f"The answer is {said[0]}." + (f" Then {', then '.join(said[1:])}." if said[1:] else "")
+    return _finish_puzzle(row, phone_clean, "shown", answer)
+
+
+def _puzzle_step(row):
+    row.step += 1
+    row.question = None
+    db.session.commit()
+
+
+def _practice_reading(row, board, reading):
+    """Judge a clear move; otherwise ask which one was meant."""
+    if reading.kind == "play" and row.kind == "lesson":
+        return _lesson_move(row, board, reading.moves[0])
+    if reading.kind == "play":
+        return _puzzle_move(row, _library[row.item], board, reading.moves[0], row.caller)
+    row.step += 1
+    row.question = json.dumps([reading.kind, [m.uci() for m in reading.moves]])
+    db.session.commit()
+    if reading.kind == "confirm":
+        _bump_call_stats(confirms=1)
+    return _practice_say(row, "")
+
+
+def _puzzle_move(row, puzzle, board, move, phone_clean):
+    request.turn_result = "played"
+    played = _san_to_speech(board.san(move))
+    if not puzzles.is_right(puzzle, row.ply, board, move):
+        row.wrong += 1
+        _puzzle_step(row)
+        help_ = " Say hint if you would like some help." if row.wrong >= 2 else ""
+        return _practice_say(row, f"{played} is not the best move. Try again.{help_}")
+    if puzzles.is_last(puzzle, row.ply, board, move):
+        return _finish_puzzle(row, phone_clean, "helped" if row.hints else "solved", f"Yes! {played}. Puzzle solved.")
+    board.push(move)
+    reply = chess.Move.from_uci(puzzle.moves[row.ply + 1])
+    them = "White" if board.turn == chess.WHITE else "Black"
+    answer = f"{them} plays {_san_to_speech(board.san(reply))}."
+    row.ply += 2
+    _puzzle_step(row)
+    return _practice_say(row, f"Yes! {played}. {answer} What now?")
+
+
+def _record_puzzle(phone_clean, puzzle_id, result):
+    if not db.session.get(PuzzleResult, (phone_clean, puzzle_id)):
+        db.session.add(PuzzleResult(caller=phone_clean, puzzle_id=puzzle_id, result=result))
+
+
+def _finish_puzzle(row, phone_clean, result, message):
+    row.result = result
+    _record_puzzle(phone_clean, row.item, result)
+    user = _caller_user(phone_clean)
+    level = user.puzzle_level if user.puzzle_level is not None else puzzles.start_level(user.elo)
+    user.puzzle_level = puzzles.next_level(level, result)
+    _puzzle_step(row)
+    return _practice_say(row, message)
+
+
+# ── Lessons ──
+PRAISE = ("Yes!", "Very good.", "Exactly.", "That's right.")
+
+
+def _lesson_step(row):
+    return lessons.LESSONS[int(row.item) - 1].steps[row.ply]
+
+
+def _new_lesson(phone_clean, chosen=None):
+    """Start this lesson, or the first one the caller hasn't done."""
+    with _live_games():
+        number = chosen or (_caller_user(phone_clean).lessons_done or 0) + 1
+        if number > len(lessons.LESSONS):
+            return _menu_prompt("You have finished all twelve lessons. To hear one again, say lesson and its number, "
+                                "like lesson 3. " + _choice_question())
+        lesson = lessons.LESSONS[number - 1]
+        row = _start_practice(phone_clean, "lesson", str(number))
+        help_ = " You can say repeat, hint or stop at any time." if number == 1 else ""
+        return _practice_say(row, f"Lesson {number}: {lesson.title}. {lesson.intro}{help_} {lesson.steps[0].text}")
+
+
+def _lesson_answer(row, phone_clean, digits, speech):
+    """Act on one answer in a lesson, or None if it wasn't understood. Needs the live-games lock."""
+    step, board = _lesson_step(row), _practice_board(row)
+    is_move = isinstance(step, lessons.Move)
+    if row.question:
+        settled = _practice_settle(row, board, digits, speech)
+        if settled:
+            return settled
+
+    command = {"1": "repeat", "2": "hint", "3": "show", "4": "stop"}.get(digits) if digits else None
+    if digits and not command:
+        return _practice_say(row, "Press 1 to repeat, 2 for a hint, 3 for the answer, or 4 to stop.")
+    if speech:
+        illegal = False
+        if is_move:
+            named = speech_moves.squares(speech)
+            asks = {"what", "what's", "whats", "which"} & set(speech.lower().replace("\u2019", "'").split())
+            if asks and named:
+                request.turn_result = "command"
+                return _practice_say(row, _square_query_to_speech(board, named[0]) + ". What is your move?")
+            reading = speech_moves.interpret(speech, board)
+            if reading.moves:
+                return _practice_reading(row, board, reading)
+            illegal = reading.kind == "illegal"
+            if illegal and len(named) == 1 and not any(t.kind == "piece" for t in speech_moves.tokenize(speech)):
+                # Only the square, which means a pawn. Here it is clear, so teach the full way to say it
+                for uci in step.accept or ():
+                    move = chess.Move.from_uci(uci)
+                    if chess.square_name(move.to_square) == named[0]:
+                        return _lesson_next(row, f"Yes! Next time, say the piece too: {_san_to_speech(board.san(move))}.")
+        else:
+            right = lessons.judge(step, speech)
+            if right:
+                request.turn_result = "played"
+                return _lesson_next(row, f"{PRAISE[row.ply % len(PRAISE)]} {step.done}".strip())
+            if right is False:
+                return _lesson_wrong(row, "Not quite.")
+
+        wanted = _wanted(speech)
+        if wanted == "lesson":
+            following = int(row.item) + 1 if "next" in speech.lower().split() else int(row.item)
+            return _new_lesson(phone_clean, lessons.asked_for(speech) or following)
+        if wanted == "puzzle" and _library:
+            return _new_puzzle(phone_clean)
+        command = "stop" if wanted in ("game", "none") else _puzzle_command(speech)
+        if not command and illegal:
+            return _lesson_wrong(row, "That isn't possible here.")
+        if not command:
+            return None
+
+    request.turn_result = "command"
+    if command == "stop":
+        db.session.delete(row)
+        db.session.commit()
+        return make_twiml_response("<Say>Okay.</Say><Redirect>/api/voice?back=1</Redirect>")
+    if command == "skip":
+        return _lesson_next(row, "Okay.")
+    if command == "show":
+        return _lesson_next(row, f"The answer is {_lesson_solution(step, board)}.")
+    db.session.commit()
+    if command == "hint":
+        return _practice_say(row, step.reminder)
+    if command == "help":
+        return _practice_say(row, "You can say: repeat, hint, show me the answer, skip, or stop. " + step.text)
+    return _practice_say(row, step.text)
+
+
+def _lesson_solution(step, board):
+    if isinstance(step, lessons.Move):
+        move = chess.Move.from_uci(step.accept[0]) if step.accept else next(iter(board.legal_moves))
+        return _san_to_speech(board.san(move))
+    if isinstance(step.accept, str):
+        return " ".join(step.accept)
+    return step.accept if isinstance(step.accept, int) else step.accept[0]
+
+
+def _lesson_move(row, board, move):
+    step = _lesson_step(row)
+    played = _san_to_speech(board.san(move))
+    if step.accept is not None and move.uci() not in step.accept:
+        return _lesson_wrong(row, f"{played} is possible, but it's not what I asked for.")
+    request.turn_result = "played"
+    return _lesson_next(row, f"{PRAISE[row.ply % len(PRAISE)]} {played}. {step.done}".strip())
+
+
+def _lesson_wrong(row, message):
+    request.turn_result = "played"
+    row.wrong += 1
+    _puzzle_step(row)
+    more = " Or say: show me the answer." if row.wrong >= 2 else ""
+    return _practice_say(row, f"{message} {_lesson_step(row).reminder} Try again.{more}")
+
+
+def _lesson_next(row, message):
+    """Go on to the next try, or end the lesson."""
+    number, lesson = int(row.item), lessons.LESSONS[int(row.item) - 1]
+    row.ply += 1
+    row.wrong = 0
+    if row.ply < len(lesson.steps):
+        _puzzle_step(row)
+        return _practice_say(row, f"{message} {_lesson_step(row).text}")
+    row.result = "done"
+    user = _caller_user(row.caller)
+    user.lessons_done = max(user.lessons_done or 0, number)
+    _puzzle_step(row)
+    if number < len(lessons.LESSONS):
+        return _practice_say(row, f"{message} That was lesson {number}.")
+    finished = f"{message} That was the last lesson. Well done!"
+    if _library:
+        return _new_puzzle(row.caller, f"{finished} Now try a real puzzle. It is checkmate in one move.", theme="mateIn1")
+    return _practice_say(row, finished)
 
 
 if __name__ == "__main__":

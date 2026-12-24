@@ -1,0 +1,25 @@
+name: Release source
+
+# Pushing a tag such as v1.0 makes a draft release with the app's full source.
+# Publish the draft when that version goes to the store.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # create the draft release
+
+jobs:
+  source:
+    name: Attach the full source
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: bash scripts/source-archive.sh "$GITHUB_REF_NAME"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/*.tar.gz --draft --verify-tag --title "ChessNow $GITHUB_REF_NAME"

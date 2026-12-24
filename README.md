@@ -49,7 +49,7 @@ The product name is always **ChessNow**. The iOS bundle ID, `com.abhisheknagaraj
 
 ```text
 client/          Analyzer UI, Stockfish WASM, Capacitor iOS
-server/          Voice bot + optional API (not needed for Analyzer daily work)
+server/          Voice bot + optional API (not needed for Analyzer daily work); tests: server/tests/README.md
 projects/        Product specs / OpenSpec notes
 ```
 
@@ -66,6 +66,10 @@ cd server
 pip install -r requirements.txt
 python3 app.py   # port 5174; loads env from server/.env
 ```
+
+**Signing in without Twilio:** put `ALLOW_MOCK_AUTH=true` in `server/.env`. The code is then printed in the server console, and `123456` also works. It is off unless you set it, and ignored when `ENV` or `FLASK_ENV` is `production` or when Twilio is fully configured. Never set it on a public server: it lets anyone sign in as any phone number.
+
+**Testing calls without Twilio:** without `TWILIO_AUTH_TOKEN`, the voice routes refuse every request. To send them your own test requests, put `ALLOW_UNSIGNED_TWILIO=true` in `server/.env`. It is ignored when `ENV` or `FLASK_ENV` is `production` or when `TWILIO_AUTH_TOKEN` is set. Never set it on a public server: it lets anyone fake calls and moves.
 
 Requires Twilio (and related) secrets — never commit `.env`. Prefer keeping Voice deploys and secrets off any Analyzer static / App Store pipeline.
 
