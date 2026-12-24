@@ -28,6 +28,7 @@ window.ClubGames = (() => {
       } else {
         localStorage.setItem(WEB_PREFIX + id, text);
       }
+      window.Widgets?.gameSaved(id, text);
     },
     async read(id) {
       if (files()) return (await files().readFile({ ...fileOptions(id), encoding: "utf8" })).data;
@@ -36,6 +37,7 @@ window.ClubGames = (() => {
     async remove(id) {
       if (files()) await files().deleteFile(fileOptions(id));
       else localStorage.removeItem(WEB_PREFIX + id);
+      window.Widgets?.gameRemoved(id);
     },
     async ids() {
       if (!files()) {
@@ -660,5 +662,5 @@ window.ClubGames = (() => {
 
   const count = async () => (await store.ids()).length;
 
-  return { init, count, showRecord, showList, turnAnalysisOff, importPgn, importAndReview, saveReviewed, toPgn, fromPgn };
+  return { init, store, open, newGame, count, showRecord, showList, turnAnalysisOff, importPgn, importAndReview, saveReviewed, toPgn, fromPgn };
 })();

@@ -150,6 +150,7 @@ function persistActiveReview() {
     try {
       const { game, username, analysisMode } = payload;
       localStorage.setItem(LAST_REVIEW_KEY, JSON.stringify({ game, username, analysisMode }));
+      window.Widgets?.reviewed(game, username, analysisMode, state.result);
     } catch (_) {}
   }
 }
@@ -593,6 +594,7 @@ async function loadGames(opts = {}) {
     state.games = gamesList;
     state.ongoingGames = ongoing;
     state.gamesFetchedAt = Date.now();
+    window.Widgets?.gamesLoaded(username, gamesList);
 
     try {
       localStorage.setItem(LAST_USERNAME_KEY, username);

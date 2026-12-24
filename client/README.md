@@ -147,6 +147,22 @@ npx cap open ios
 - After HTML/JS/CSS or engine copy: `npx cap sync ios` before Xcode build
 - Bundle ID must stay `com.abhisheknagaraja.chesslens`
 
+### Home screen widgets (iOS 17+)
+
+Three WidgetKit widgets: **Record a game**, **My games** and **Chess.com analysis**. The app itself still runs on iOS 15.
+
+| File | Job |
+|------|-----|
+| `static/js/widgets.js` | Sends saved games and the last Chess.com review to the widgets; handles widget taps. Does nothing outside the iPhone app |
+| `ios/App/App/BridgeViewController.swift` | Capacitor plugin: stores the data, reloads the widgets, checks incoming links |
+| `ios/App/Shared/WidgetData.swift` | Data format and the accepted links (`chessnow://record`, `games`, `game/<id>`, `review`, `analysis`) |
+| `ios/App/Widgets/` | The widget extension, `com.abhisheknagaraja.chesslens.widgets` |
+
+- Data goes through the App Group `group.com.abhisheknagaraja.chesslens` and stays on the device. Widgets make no network requests.
+- When you change the format in `WidgetData.swift`, also raise the number in `KEY` in `widgets.js`.
+- Widgets show the last data the app wrote. "Not reviewed yet" is only as fresh as the last time games were loaded in the app.
+- First build for a real iPhone: in Xcode, open **Signing & Capabilities** for both the **App** and **ChessNowWidgets** targets, so Xcode can register the App Group and the widget's ID with the team.
+
 ---
 
 ## Optional: Flask as static + API host
