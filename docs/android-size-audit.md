@@ -1,6 +1,6 @@
 # Android sizes compared with iPhone
 
-Audit only, 2026-12-24. Nothing was changed. To be fixed after the repository split.
+Audited 2026-12-24, before any change. Findings 1 to 3 were fixed the same day, after the repository split; see [What was changed](#what-was-changed). Findings 4 and 5 are open.
 
 **Cause:** every size on the phone screens is fixed, so buttons and sections are exactly as big on every phone. On a smaller screen the same sizes take up more of it. The code is the same on Android and iPhone.
 
@@ -28,6 +28,19 @@ Measured in a browser at these sizes, allowing 48 to 62 for the system bars. The
 
 No page scrolls sideways at 360 wide.
 
-## Suggested fix
+## What was changed
 
-Below 380 wide, reduce the home page and menu bar by about 10%, keeping tap areas at least 40 high. This was tried in a browser at 360 × 640: with "Continue review" showing, two whole games fit instead of none. It is shared screen code (`client/static/style.css`), so it goes in the website repository and also reaches small iPhones.
+Below 380 wide, the home page and menu bar are smaller, and everything to tap there is still at least 40 high. The rule is in `client/static/style.css`, so it also reaches small iPhones (375 wide). From 380 wide up, nothing changes.
+
+At 360 × 640, usable height 592:
+
+| Part | Before | After |
+| --- | --- | --- |
+| "Continue review" card, height | 158 | 130 |
+| Rating card, width × height | 104 × 103 | 92 × 87 |
+| Game row, height | 64 | 56 |
+| "Record a game" bar, height | 73 | 61 |
+| Menu bar, height | 56 | 50 |
+| Games fully visible without scrolling | 0 | 2 |
+
+At 360 × 800, four games are fully visible instead of two. Checked on the small Android emulator and in a browser, not on a real phone.

@@ -2947,6 +2947,35 @@ button.engine-line-clickable:focus-visible {
   #section-analysis .btn { justify-content: center; }
   #section-analysis .section-container { max-width: 480px; padding: 0 16px; }
 
+  /* Narrow phones: Home and the menu bar about 10% smaller, so they take up the same share
+     of the screen as on larger phones. Anything to tap stays at least 40px high. */
+  @media (max-width: 379px) {
+    :root { --tab-bar: 50px; }
+    .tab-link { gap: 2px; }
+    .tab-link .icon { width: 21px; height: 21px; }
+    .mobile-home-brand { min-height: 44px; }
+    .home-continue { gap: 12px; margin-top: 8px; padding: 10px; border-radius: 14px; }
+    .mini-board { width: 108px; height: 108px; }
+    .home-continue-label { margin-bottom: 5px; }
+    .home-continue-text strong { font-size: 15px; }
+    .home-continue-info { margin-top: 5px; }
+    .home-section { margin-top: 12px; }
+    .home-section h2 { font-size: 15px; }
+    .home-section h2 button, .home-section h2 a { min-height: 40px; margin: -4px 0; }
+    .home-strip { gap: 8px; margin-top: 4px; }
+    .home-rating { flex-basis: 92px; gap: 0; padding: 7px 4px; }
+    .home-rating span { font-size: 21px; }
+    .home-rating strong { font-size: 17px; }
+    .home-rating small, .home-game small { font-size: 12px; }
+    .home-game { gap: 10px; min-height: 56px; padding: 6px 0; }
+    .home-game-kind { width: 24px; font-size: 19px; }
+    .home-game-who { font-size: 14.5px; }
+    .home-game-review { width: 40px; height: 40px; font-size: 19px; line-height: 40px; }
+    .home-main-action { padding-top: 7px; padding-bottom: 7px; }
+    .home-main-action button { min-height: 46px; font-size: 17px; }
+    #view-home { padding-bottom: 70px; }
+  }
+
   /* The top nav is hidden on phones; the menu bar replaces it. A review and a game being
      recorded have their own docked buttons there, and their own way back. */
   .tab-bar { display: flex; }
