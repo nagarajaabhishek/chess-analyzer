@@ -10,6 +10,7 @@ class User(db.Model):
     elo = db.Column(db.Integer, default=1000)
     sms_opt_out = db.Column(db.Boolean, default=False)  # STOP replies / Twilio 21610
     puzzle_level = db.Column(db.Integer, nullable=True)  # difficulty of the next puzzle; None before the first
+    lessons_done = db.Column(db.Integer, nullable=True)  # the highest lesson finished; None before the first
     
     # Relationship to games
     games = db.relationship("Game", backref="user", lazy=True, cascade="all, delete-orphan")
@@ -70,18 +71,18 @@ class CallTurn(db.Model):
 
 
 class Practice(db.Model):
-    """The puzzle a caller is working on. One row per caller; replaced by the next one."""
+    """The puzzle or lesson a caller is working on. One row per caller; replaced by the next one."""
     __tablename__ = "practice"
     caller = db.Column(db.String(30), primary_key=True)
     call_sid = db.Column(db.String(64), nullable=False, default="")  # the call it was last used in
-    kind = db.Column(db.String(10), nullable=False)      # "puzzle"
-    item = db.Column(db.String(20), nullable=False)      # puzzle id
-    ply = db.Column(db.Integer, nullable=False, default=0)    # moves made, the opponent's included
+    kind = db.Column(db.String(10), nullable=False)      # puzzle | lesson
+    item = db.Column(db.String(20), nullable=False)      # puzzle id, or the lesson's number
+    ply = db.Column(db.Integer, nullable=False, default=0)    # puzzle: moves made, the opponent's included; lesson: tries finished
     step = db.Column(db.Integer, nullable=False, default=0)   # goes up with every answer that counted
     wrong = db.Column(db.Integer, nullable=False, default=0)
     hints = db.Column(db.Integer, nullable=False, default=0)
     question = db.Column(db.Text, nullable=True)         # JSON [kind, UCI moves], e.g. "did you mean ...?"
-    result = db.Column(db.String(10), nullable=True)     # None while open, then solved | helped | shown
+    result = db.Column(db.String(10), nullable=True)     # None while open, then solved | helped | shown | done
     updated_at = db.Column(db.DateTime, nullable=False, index=True)
 
     def __init__(self, **kwargs):

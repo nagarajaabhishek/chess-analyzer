@@ -99,6 +99,7 @@ class Phone:
                 if verb.tag == "Say":
                     heard.append(verb.text.strip())
                 elif verb.tag == "Gather":
+                    heard += [say.text.strip() for say in verb.findall("Say")]
                     self.action = verb.get("action")
                     self.after_silence = verbs[i + 1:]
                     return " ".join(heard)

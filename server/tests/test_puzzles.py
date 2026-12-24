@@ -82,7 +82,7 @@ def test_choosing_goes_by_level_and_avoids_seen_ones():
 @pytest.mark.parametrize("how,answer", [("say", "a puzzle please"), ("say", "puzzle"), ("press", "2")])
 def test_asking_for_a_puzzle(phone, how, answer):
     p = phone()
-    assert "Would you like a game or a puzzle" in p.call(None)
+    assert "Would you like a game, a puzzle or a lesson" in p.call(None)
     assert "Here is a puzzle" in getattr(p, how)(answer)
     assert db.session.query(Game).count() == 0
 
@@ -98,7 +98,7 @@ def test_asking_for_a_game_does_not_loop_back(phone, how, answer):
 def test_silence_twice_starts_a_game(phone):
     p = phone()
     p.call(None)
-    assert "a game or a puzzle" in p.stay_silent()
+    assert "a game, a puzzle or a lesson" in p.stay_silent()
     assert "new to chess" in p.stay_silent()
 
 
@@ -107,10 +107,11 @@ def test_an_open_game_skips_the_question(phone, seed):
     assert "What is your move" in phone().call(None)
 
 
-def test_without_puzzles_only_a_game_is_offered(phone, monkeypatch):
+def test_without_puzzles_a_game_or_a_lesson_is_offered(phone, monkeypatch):
     monkeypatch.setattr(server, "_library", {})
-    heard = phone().call(None)
-    assert "Welcome to ChessNow" in heard and "puzzle" not in heard and "new to chess" in heard
+    p = phone()
+    assert "Would you like a game or a lesson? Press 1 or 2." in p.call(None)
+    assert "Lesson 1" in p.press("2")
 
 
 @pytest.mark.parametrize("said,expected", [
@@ -220,7 +221,7 @@ def test_other_things_to_say(solving, said, expected):
 @pytest.mark.parametrize("how,answer", [("press", "4"), ("say", "stop"), ("say", "I want to play a game")])
 def test_stopping_returns_to_the_first_question(solving, how, answer):
     heard = getattr(solving(MATE), how)(answer)
-    assert "a game or a puzzle" in heard and "Welcome" not in heard and row() is None
+    assert "a game, a puzzle or a lesson" in heard and "Welcome" not in heard and row() is None
 
 
 def test_next_puzzle(phone):
@@ -232,7 +233,7 @@ def test_next_puzzle(phone):
 
 
 @pytest.mark.parametrize("said,expected", [("yes", "Here is a puzzle"), ("another one", "Here is a puzzle"),
-                                           ("no", "a game or a puzzle"), ("a game", "new to chess")])
+                                           ("no", "a game, a puzzle or a lesson"), ("a game", "new to chess")])
 def test_after_a_puzzle(solving, said, expected):
     p = solving(MATE)
     p.say("rook a8")
@@ -276,14 +277,14 @@ def test_not_going_on_with_the_old_puzzle(solving, phone):
     solving(MATE)
     p = phone()
     p.call(None)
-    assert "a game or a puzzle" in p.say("no") and row() is None
+    assert "a game, a puzzle or a lesson" in p.say("no") and row() is None
 
 
 def test_an_old_puzzle_is_not_offered_again(solving, phone):
     solving(MATE)
     row().updated_at -= timedelta(hours=2)
     db.session.commit()
-    assert "a game or a puzzle" in phone().call(None)
+    assert "a game, a puzzle or a lesson" in phone().call(None)
 
 
 def test_an_error_leads_back_to_the_puzzle(solving, monkeypatch):
@@ -347,7 +348,7 @@ def test_an_older_database_gets_the_new_column(tmp_path):
     subprocess.run([sys.executable, "-c", "import app"], cwd=os.path.dirname(server.__file__), check=True, capture_output=True,
                    env={**os.environ, "DATABASE_URL": f"sqlite:///{path}"})
     with sqlite3.connect(path) as conn:
-        assert conn.execute("SELECT elo, puzzle_level FROM users").fetchall() == [(1234, None)]
+        assert conn.execute("SELECT elo, puzzle_level, lessons_done FROM users").fetchall() == [(1234, None, None)]
 
 
 # ── Calls with the real library ──

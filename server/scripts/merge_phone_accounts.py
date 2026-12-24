@@ -43,22 +43,25 @@ def join_account(conn, old):
     """Move everything from `old` to its 11-digit key. Returns a summary line."""
     new = "1" + old
     both = {"old": old, "new": new}
-    user_sql = text("SELECT elo, sms_opt_out, puzzle_level FROM users WHERE phone_number = :p")
+    user_sql = text("SELECT elo, sms_opt_out, puzzle_level, lessons_done FROM users WHERE phone_number = :p")
     old_user = conn.execute(user_sql, {"p": old}).one()
     new_user = conn.execute(user_sql, {"p": new}).one_or_none()
 
     if new_user is None:
-        conn.execute(text("INSERT INTO users (phone_number, created_at, elo, sms_opt_out, puzzle_level) "
-                          "SELECT :new, created_at, elo, sms_opt_out, puzzle_level FROM users WHERE phone_number = :old"), both)
+        conn.execute(text("INSERT INTO users (phone_number, created_at, elo, sms_opt_out, puzzle_level, lessons_done) "
+                          "SELECT :new, created_at, elo, sms_opt_out, puzzle_level, lessons_done FROM users WHERE phone_number = :old"), both)
         rating = old_user.elo
     else:
+        def higher(column):
+            return max((v for v in (getattr(old_user, column), getattr(new_user, column)) if v is not None), default=None)
         finished = conn.execute(text(
             f"SELECT COUNT(*) FROM games WHERE {VOICE} AND result NOT IN ('*', 'aborted') "
             "AND (user_phone = :new OR white_phone = :new OR black_phone = :new)"), both).scalar()
         rating = new_user.elo if finished else old_user.elo
-        conn.execute(text("UPDATE users SET elo = :elo, sms_opt_out = :out, puzzle_level = :level WHERE phone_number = :new"),
+        conn.execute(text("UPDATE users SET elo = :elo, sms_opt_out = :out, puzzle_level = :level, lessons_done = :lessons "
+                          "WHERE phone_number = :new"),
                      {"new": new, "elo": rating, "out": bool(old_user.sms_opt_out or new_user.sms_opt_out),
-                      "level": max((l for l in (old_user.puzzle_level, new_user.puzzle_level) if l is not None), default=None)})
+                      "level": higher("puzzle_level"), "lessons": higher("lessons_done")})
 
     moved = conn.execute(text("SELECT COUNT(*) FROM games WHERE user_phone = :old"), both).scalar()
     for column in ("user_phone", "white_phone", "black_phone", "draw_offered_by"):

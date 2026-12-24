@@ -41,6 +41,7 @@ tasks = {}  # In-memory task store
 # ── Database Configuration ──
 from models import db, AuthSession, User, Game, CallLog, CallTurn, EventLog, Feedback, Practice, PuzzleResult
 import commentary
+import lessons
 import puzzles
 import speech_moves
 from phone_numbers import NANP_ONLY_MSG, canonical, canonical_nanp, is_hidden
@@ -101,6 +102,8 @@ with app.app_context():
             db.session.execute(db.text("ALTER TABLE users ADD COLUMN sms_opt_out BOOLEAN DEFAULT FALSE"))
         if "puzzle_level" not in _existing_cols:
             db.session.execute(db.text("ALTER TABLE users ADD COLUMN puzzle_level INTEGER"))
+        if "lessons_done" not in _existing_cols:
+            db.session.execute(db.text("ALTER TABLE users ADD COLUMN lessons_done INTEGER"))
         db.session.commit()
 
     if "call_logs" in _inspector.get_table_names():
@@ -2276,6 +2279,10 @@ def _friend_reply(game, phone_clean, digits, speech):
             return say(answer)
         if _library and _wanted(speech) == "puzzle":
             return say("It's your turn. Make your move first, then say puzzle.") if my_turn else _new_puzzle(phone_clean)
+        if _wanted(speech) == "lesson":
+            if my_turn:
+                return say("It's your turn. Make your move first, then say lesson.")
+            return _new_lesson(phone_clean, lessons.asked_for(speech))
     if heard and heard.ply != len(board.move_stack):
         return say()  # the friend has just moved: tell the caller before doing anything
 
@@ -3168,6 +3175,9 @@ def voice_calibrate():
             if _games_played(phone_clean) == 0:
                 user.elo = seed
             db.session.commit()
+            if seed == 800 and not user.lessons_done:
+                return _menu_prompt("Great, welcome to the game. Would you like a short lesson first, or shall we play?",
+                                    after="new")
             return make_twiml_response(
                 f"<Say>Great, {_xml_escape(label)}.</Say><Redirect>/api/voice?calibrated=1</Redirect>"
             )
@@ -3371,14 +3381,14 @@ def voice_answer_question():
     return process_voice_move()
 
 
-# ── Puzzles by phone ──
-# A caller without an open game chooses what to do. The row in Practice holds the puzzle;
+# ── Puzzles and lessons by phone ──
+# A caller without an open game chooses what to do. The row in Practice holds the puzzle or lesson;
 # every answer address carries its step, so a repeated request can't count twice.
 _library = puzzles.load()
 PRACTICE_QUIET_SECONDS = 30
 PRACTICE_QUIET_MAX = 3       # quiet spells in a row, then the call ends
-PRACTICE_RESUME_HOURS = 1    # after a dropped call the puzzle is offered again for this long
-PRACTICE_HINTS = "hint, repeat, show me the answer, stop, " + CHESS_VOCABULARY_HINTS
+PRACTICE_RESUME_HOURS = 1    # after a dropped call it is offered again for this long
+PRACTICE_HINTS = "hint, repeat, show me the answer, skip, stop, stalemate, " + CHESS_VOCABULARY_HINTS
 GOODBYE = "<Say>Thank you for playing ChessNow. Goodbye.</Say><Hangup/>"
 
 
@@ -3399,25 +3409,24 @@ def _wanted(speech):
 
 
 def _choices():
-    return ["game"] + (["puzzle"] if _library else [])
+    return ["game"] + (["puzzle"] if _library else []) + ["lesson"]
 
 
 def _choice_question():
-    names = {"game": "a game", "puzzle": "a puzzle"}
     choices = _choices()
-    keys = [str(i + 1) for i in range(len(choices))]
-    return (f"Would you like {' or '.join(names[c] for c in choices)}? Press {' or '.join(keys)}.")
+    names, keys = [f"a {c}" for c in choices], [str(i + 1) for i in range(len(choices))]
+    return (f"Would you like {', '.join(names[:-1])} or {names[-1]}? Press {', '.join(keys[:-1])} or {keys[-1]}.")
 
 
 def _menu_prompt(question, after="", asked=0):
     """Ask what to do next. `after` says what the answer "yes" means."""
     query = f"after={after}&amp;asked={asked + 1}"
-    quiet = {"": f"<Redirect>/api/voice/menu?{query}</Redirect>", "resume": "<Redirect>/api/voice/practice</Redirect>"}
+    quiet = {"": f"<Redirect>/api/voice/menu?{query}</Redirect>", "resume": "<Redirect>/api/voice/practice</Redirect>",
+             "new": "<Redirect>/api/voice?calibrated=1</Redirect>"}
     silence = quiet.get(after, GOODBYE)
     return make_twiml_response(f"""
-    <Say>{_xml_escape(question)}</Say>
-    <Gather input="dtmf speech" numDigits="1" action="/api/voice/menu?{query}" timeout="6" speechTimeout="auto" hints="game, puzzle, yes, no, another one">
-        <Say>{_xml_escape(_choice_question())}</Say>
+    <Gather input="dtmf speech" numDigits="1" action="/api/voice/menu?{query}" timeout="6" speechTimeout="auto" hints="game, puzzle, lesson, play, yes, no, another one">
+        <Say>{_xml_escape(question)}</Say>
     </Gather>
     {silence}
     """)
@@ -3427,20 +3436,18 @@ def _first_question(phone_clean, is_new):
     """What a caller without an open game hears first."""
     row = db.session.get(Practice, phone_clean)
     fresh = _now() - timedelta(hours=PRACTICE_RESUME_HOURS)
-    open_puzzle = row and not row.result and row.updated_at > fresh and row.item in _library
-    if open_puzzle and row.call_sid == request.call_sid and "resume" in request.values:
+    unfinished = row and not row.result and row.updated_at > fresh and _practice_exists(row)
+    if unfinished and row.call_sid == request.call_sid and "resume" in request.values:
         return make_twiml_response("<Redirect>/api/voice/practice</Redirect>")  # the page lost the connection
-    if open_puzzle and row.call_sid != request.call_sid:
-        return _menu_prompt("Welcome back! Shall we go on with your puzzle?", after="resume")
+    if unfinished and row.call_sid != request.call_sid:
+        return _menu_prompt(f"Welcome back! Shall we go on with your {row.kind}?", after="resume")
     welcome = ""
     if "back" not in request.args:  # already on the line
-        new = is_new and not db.session.execute(select(PuzzleResult.caller).filter_by(caller=phone_clean)).first()
+        user = db.session.get(User, phone_clean)
+        new = is_new and not (user and user.lessons_done) and not db.session.execute(select(PuzzleResult.caller).filter_by(caller=phone_clean)).first()
         welcome = "Welcome to ChessNow! I'm Thara, your chess companion." if new else "Welcome back!"
         if _is_guest(phone_clean):
             welcome += " Your number is hidden, so games are not rated and end with the call."
-    if len(_choices()) == 1:
-        welcome = f"<Say>{_xml_escape(welcome)}</Say>" if welcome else ""
-        return make_twiml_response(f"{welcome}<Redirect>/api/voice?start=game</Redirect>")
     return _menu_prompt(f"{welcome} {_choice_question()}".strip())
 
 
@@ -3451,7 +3458,7 @@ def _now():
 @app.route("/api/voice/menu", methods=["POST"])
 @voice_caller
 def voice_menu():
-    """The answer to "a game or a puzzle?", also after a game or a puzzle."""
+    """The answer to "a game, a puzzle or a lesson?", also after one of them."""
     phone_clean = request.caller_phone
     digits = request.values.get("Digits", "").strip()
     speech = request.values.get("SpeechResult", "").strip()
@@ -3459,26 +3466,36 @@ def voice_menu():
     asked = request.args.get("asked", 1, type=int)
     _touch_call_log(phone_clean)
 
+    # What "yes" means here
+    offered = {"game": "game", "puzzle": "puzzle", "lesson": "lesson", "new": "lesson", "resume": "resume"}.get(after)
+    row = db.session.get(Practice, phone_clean) if after in ("lesson", "resume") else None
     wanted = _wanted(speech)
-    if digits and after in ("puzzle", "resume"):
-        wanted = {"1": "puzzle", "2": "none"}.get(digits)
+    if after == "resume" and row and wanted == row.kind:
+        wanted = "resume"
+    if digits and after in ("puzzle", "lesson", "new", "resume"):
+        wanted = {"1": offered, "2": "none"}.get(digits)
     elif digits:
         wanted = dict(zip("123", _choices())).get(digits)
+    elif after == "new" and not wanted and "play" in speech.lower():
+        wanted = "game"
     elif speech and not wanted:
         answer = speech_moves.yes_no(speech, extra_yes=("again", "another", "ok", "okay", "please", "continue"))
         if answer is not None and after:
-            wanted = {"game": "game", "puzzle": "puzzle", "resume": "puzzle"}.get(after) if answer else "none"
+            wanted = offered if answer else "none"
         elif {"stop", "goodbye", "bye", "quit"} & set(speech.lower().strip(".!").split()):
             wanted = "none"
 
+    if wanted == "resume":
+        return make_twiml_response("<Redirect>/api/voice/practice</Redirect>")
     if wanted == "lesson":
-        return _menu_prompt("I don't have lessons yet. " + _choice_question(), after="", asked=0)
+        follows = int(row.item) + 1 if after == "lesson" and row and row.kind == "lesson" else None
+        return _new_lesson(phone_clean, lessons.asked_for(speech) or follows)
     if wanted == "puzzle" and _library:
-        if after == "resume":
-            return make_twiml_response("<Redirect>/api/voice/practice</Redirect>")
         return _new_puzzle(phone_clean)
     if wanted == "puzzle":
         return _menu_prompt("Sorry, I can't find my puzzles right now. Would you like to play a game?", after="game")
+    if after == "new" and wanted in ("game", "none"):  # their strength is known already
+        return make_twiml_response("<Redirect>/api/voice?calibrated=1</Redirect>")
     if wanted == "game":
         return _new_game(phone_clean)
     if wanted == "none" and after == "resume":
@@ -3486,19 +3503,24 @@ def voice_menu():
             _forget_practice(Practice.caller == phone_clean)
             db.session.commit()
         return make_twiml_response("<Redirect>/api/voice?back=1</Redirect>")
-    if wanted == "none" and after == "puzzle":
+    if wanted == "none" and after in ("puzzle", "lesson"):
         return make_twiml_response("<Say>Okay.</Say><Redirect>/api/voice?back=1</Redirect>")
     if wanted == "none":
         return make_twiml_response(GOODBYE)
 
     # Nothing, or nothing I understood
     if asked >= 2:
+        if after == "new":
+            return make_twiml_response("<Redirect>/api/voice?calibrated=1</Redirect>")
         return make_twiml_response(GOODBYE) if after else _new_game(phone_clean)
     sorry = "Sorry, I didn't catch that. " if speech or digits else ""
     if speech or digits:
         _bump_call_stats(retries=1)
     question = {"puzzle": "Say yes for another puzzle, or no to stop.",
-                "resume": "Say yes to go on with your puzzle, or no to stop."}.get(after, _choice_question())
+                "lesson": "Say yes for the next lesson, or no to stop.",
+                "new": "Say lesson, or say play.",
+                "game": "Say yes for a game, or no to stop.",
+                "resume": f"Say yes to go on with your {row.kind if row else 'puzzle'}, or no to stop."}.get(after, _choice_question())
     return _menu_prompt(sorry + question, after=after, asked=asked)
 
 
@@ -3528,7 +3550,30 @@ def _caller_user(phone_clean):
     return user
 
 
-def _new_puzzle(phone_clean):
+def _practice_exists(row):
+    if row.kind == "lesson":
+        return row.item.isdigit() and 1 <= int(row.item) <= len(lessons.LESSONS) \
+            and (row.result or row.ply < len(lessons.LESSONS[int(row.item) - 1].steps))
+    return row.item in _library
+
+
+def _start_practice(phone_clean, kind, item):
+    """Replace the caller's puzzle or lesson. Needs the live-games lock."""
+    row = db.session.get(Practice, phone_clean)
+    # An address from an earlier one must not fit this one
+    step = row.step + 1 if row else random.randrange(1, 10**6)
+    if row:
+        db.session.delete(row)
+        db.session.flush()
+    row = Practice(caller=phone_clean, call_sid=request.call_sid, kind=kind, item=item, ply=0,
+                   step=step, wrong=0, hints=0, updated_at=_now())
+    db.session.add(row)
+    db.session.commit()
+    return row
+
+
+def _new_puzzle(phone_clean, before="Here is a puzzle.", theme=None):
+    """Read out the next puzzle at the caller's level, if possible one with this theme."""
     with _live_games():
         # Hidden callers whose "call ended" message never came
         old = _now() - timedelta(days=1)
@@ -3538,19 +3583,11 @@ def _new_puzzle(phone_clean):
         if user.puzzle_level is None:
             user.puzzle_level = puzzles.start_level(user.elo)
         seen = set(db.session.execute(select(PuzzleResult.puzzle_id).filter_by(caller=phone_clean)).scalars())
-        puzzle = puzzles.choose(_library, user.puzzle_level, seen)
-        row = db.session.get(Practice, phone_clean)
-        # An address from an earlier puzzle must not fit this one
-        step = row.step + 1 if row else random.randrange(1, 10**6)
-        if row:
-            db.session.delete(row)
-            db.session.flush()
-        row = Practice(caller=phone_clean, call_sid=request.call_sid, kind="puzzle", item=puzzle.id, ply=0,
-                       step=step, wrong=0, hints=0, updated_at=_now())
-        db.session.add(row)
-        db.session.commit()
+        themed = {i: p for i, p in _library.items() if theme in p.themes and i not in seen} if theme else {}
+        puzzle = puzzles.choose(themed or _library, user.puzzle_level, seen)
+        row = _start_practice(phone_clean, "puzzle", puzzle.id)
         first = not seen
-        say = "Here is a puzzle. " + _puzzle_position(row)
+        say = f"{before} {_puzzle_position(row)}"
         if first:
             say += " You can say hint, repeat, or stop."
         return _practice_say(row, say)
@@ -3566,14 +3603,20 @@ def _puzzle_position(row):
 
 
 def _practice_say(row, message, quiet=0):
-    """Speak, then wait for the next answer. A finished puzzle asks for another one."""
+    """Speak, then wait for the next answer. After a finished puzzle or lesson, offer the next."""
+    if row.result and row.kind == "lesson":
+        following = int(row.item) + 1
+        if following > len(lessons.LESSONS):
+            return _menu_prompt(f"{message} Would you like to play a game?".strip(), after="game")
+        return _menu_prompt(f"{message} Shall we go on with lesson {following}, {lessons.LESSONS[following - 1].title}?".strip(),
+                            after="lesson")
     if row.result:
         return _menu_prompt(f"{message} Another one?".strip(), after="puzzle")
     hints = PRACTICE_HINTS
     if row.question:
         kind, ucis = json.loads(row.question)
         moves = [chess.Move.from_uci(u) for u in ucis]
-        question, reminder = _question_words(kind, puzzles.position(_library[row.item], row.ply), moves)
+        question, reminder = _question_words(kind, _practice_board(row), moves)
         message, hints = (f"{message} {question}".strip() if not quiet else reminder), QUESTION_HINTS[kind]
     return make_twiml_response(f"""
     <Say>{_xml_escape(message)}</Say>
@@ -3582,8 +3625,20 @@ def _practice_say(row, message, quiet=0):
     """)
 
 
+def _practice_board(row):
+    if row.kind == "lesson":
+        fen = _lesson_step(row).fen
+        return chess.Board(fen) if fen else None
+    return puzzles.position(_library[row.item], row.ply)
+
+
+def _practice_task(row):
+    """The puzzle's position, or what the lesson asks now."""
+    return _lesson_step(row).text if row.kind == "lesson" else _puzzle_position(row)
+
+
 def _open_practice(phone_clean):
-    """(the caller's puzzle, None), or (None, reply) if they have to go elsewhere first.
+    """(the caller's puzzle or lesson, None), or (None, reply) if they have to go elsewhere first.
     Needs the live-games lock."""
     game = find_active_live_game(phone_clean)
     if game and game.source == "voice_pvp":
@@ -3593,7 +3648,7 @@ def _open_practice(phone_clean):
             return None, make_twiml_response(
                 f"<Say>{_xml_escape(news)} Let's go to your game.</Say><Redirect>/api/voice</Redirect>")
     row = db.session.get(Practice, phone_clean)
-    if not row or row.item not in _library:
+    if not row or not _practice_exists(row):
         return None, make_twiml_response("<Redirect>/api/voice?back=1</Redirect>")
     row.call_sid, row.updated_at = request.call_sid, _now()
     db.session.commit()
@@ -3603,7 +3658,7 @@ def _open_practice(phone_clean):
 @app.route("/api/voice/practice", methods=["POST"])
 @voice_caller
 def voice_practice():
-    """Say where the puzzle stands: after a pause, a dropped call or an error."""
+    """Say where the puzzle or lesson stands: after a pause, a dropped call or an error."""
     phone_clean = request.caller_phone
     quiet = request.args.get("quiet", 0, type=int)
     _touch_call_log(phone_clean)
@@ -3612,10 +3667,10 @@ def voice_practice():
         if elsewhere:
             return elsewhere
         if quiet >= PRACTICE_QUIET_MAX:
-            return make_twiml_response("<Say>I'll keep your puzzle for an hour. Call back to go on. Goodbye.</Say><Hangup/>")
+            return make_twiml_response(f"<Say>I'll keep your {row.kind} for an hour. Call back to go on. Goodbye.</Say><Hangup/>")
         if quiet:
             return _practice_say(row, "Still thinking? Say repeat, or hint, or take your time.", quiet)
-        return _practice_say(row, "" if row.result else _puzzle_position(row))
+        return _practice_say(row, "" if row.result else _practice_task(row))
 
 
 @app.route("/api/voice/practice/answer", methods=["POST"])
@@ -3630,11 +3685,13 @@ def voice_practice_answer():
         if elsewhere:
             return elsewhere
         if row.result or request.args.get("step", type=int) != row.step:  # a repeated request
-            return _practice_say(row, "" if row.result else "What is your move?")
+            again = _practice_task(row) if row.kind == "lesson" else "What is your move?"
+            return _practice_say(row, "" if row.result else again)
         if not digits and not speech:
             request.turn_result = "silence"
-            return _practice_say(row, "I didn't hear anything. Say your move, or say repeat.")
-        return _puzzle_answer(row, phone_clean, digits, speech)
+            return _practice_say(row, "I didn't hear anything. Say your answer, or say repeat.")
+        judge = _lesson_answer if row.kind == "lesson" else _puzzle_answer
+        return judge(row, phone_clean, digits, speech)
 
 
 def _puzzle_command(speech):
@@ -3650,29 +3707,34 @@ def _puzzle_command(speech):
     return None
 
 
+def _practice_settle(row, board, digits, speech):
+    """Use an answer to settle "did you mean ...?" and the like. None if it was a command instead."""
+    if not digits and _puzzle_command(speech):
+        row.question = None
+        return None
+    kind, ucis = json.loads(row.question)
+    changed, chosen, refused = _settle_question(kind, [chess.Move.from_uci(u) for u in ucis], board, digits, speech)
+    if changed:
+        return _practice_reading(row, board, changed)
+    if chosen:
+        return _practice_reading(row, board, speech_moves.Interpretation("play" if len(chosen) == 1 else "promotion", chosen))
+    _bump_call_stats(retries=1)
+    if refused:
+        _puzzle_step(row)
+        return _practice_say(row, "Okay, let's try again. What is your move?")
+    return _practice_say(row, "Sorry, I didn't catch that.")
+
+
 def _puzzle_answer(row, phone_clean, digits, speech):
     """Act on one answer to a puzzle. Needs the live-games lock."""
     puzzle = _library[row.item]
-    board = puzzles.position(puzzle, row.ply)
+    board = _practice_board(row)
 
     if row.question:
-        kind, ucis = json.loads(row.question)
-        pending = [chess.Move.from_uci(u) for u in ucis]
-        command = None if digits else _puzzle_command(speech)
-        if not command:
-            changed, chosen, refused = _settle_question(kind, pending, board, digits, speech)
-            if changed:
-                return _puzzle_reading(row, puzzle, board, changed)
-            if len(chosen) == 1:
-                return _puzzle_move(row, puzzle, board, chosen[0], phone_clean)
-            if chosen:
-                return _puzzle_reading(row, puzzle, board, speech_moves.Interpretation("promotion", chosen))
-            _bump_call_stats(retries=1)
-            if refused:
-                _puzzle_step(row)
-                return _practice_say(row, "Okay, let's try again. What is your move?")
-            return _practice_say(row, "Sorry, I didn't catch that.")
-        row.question = None
+        settled = _practice_settle(row, board, digits, speech)
+        if settled:
+            return settled
+        command = _puzzle_command(speech)
     else:
         command = {"1": "repeat", "2": "hint", "3": "show", "4": "stop"}.get(digits) if digits else None
         if digits and not command:
@@ -3686,7 +3748,7 @@ def _puzzle_answer(row, phone_clean, digits, speech):
             return _practice_say(row, _square_query_to_speech(board, named[0]) + ". What is your move?")
         reading = speech_moves.interpret(speech, board)
         if reading.moves:
-            return _puzzle_reading(row, puzzle, board, reading)
+            return _practice_reading(row, board, reading)
         command = _puzzle_command(speech)
         if not command:
             wanted = _wanted(speech)
@@ -3694,6 +3756,8 @@ def _puzzle_answer(row, phone_clean, digits, speech):
                 command = "stop"
             elif wanted == "puzzle":
                 command = "skip"
+            elif wanted == "lesson":
+                return _new_lesson(phone_clean, lessons.asked_for(speech))
             elif reading.kind == "illegal":
                 _bump_call_stats(retries=1)
                 return _practice_say(row, "That isn't legal here. Try again.")
@@ -3742,10 +3806,12 @@ def _puzzle_step(row):
     db.session.commit()
 
 
-def _puzzle_reading(row, puzzle, board, reading):
+def _practice_reading(row, board, reading):
     """Judge a clear move; otherwise ask which one was meant."""
+    if reading.kind == "play" and row.kind == "lesson":
+        return _lesson_move(row, board, reading.moves[0])
     if reading.kind == "play":
-        return _puzzle_move(row, puzzle, board, reading.moves[0], row.caller)
+        return _puzzle_move(row, _library[row.item], board, reading.moves[0], row.caller)
     row.step += 1
     row.question = json.dumps([reading.kind, [m.uci() for m in reading.moves]])
     db.session.commit()
@@ -3786,6 +3852,141 @@ def _finish_puzzle(row, phone_clean, result, message):
     user.puzzle_level = puzzles.next_level(level, result)
     _puzzle_step(row)
     return _practice_say(row, message)
+
+
+# ── Lessons ──
+PRAISE = ("Yes!", "Very good.", "Exactly.", "That's right.")
+
+
+def _lesson_step(row):
+    return lessons.LESSONS[int(row.item) - 1].steps[row.ply]
+
+
+def _new_lesson(phone_clean, chosen=None):
+    """Start this lesson, or the first one the caller hasn't done."""
+    with _live_games():
+        number = chosen or (_caller_user(phone_clean).lessons_done or 0) + 1
+        if number > len(lessons.LESSONS):
+            return _menu_prompt("You have finished all twelve lessons. To hear one again, say lesson and its number, "
+                                "like lesson 3. " + _choice_question())
+        lesson = lessons.LESSONS[number - 1]
+        row = _start_practice(phone_clean, "lesson", str(number))
+        help_ = " You can say repeat, hint or stop at any time." if number == 1 else ""
+        return _practice_say(row, f"Lesson {number}: {lesson.title}. {lesson.intro}{help_} {lesson.steps[0].text}")
+
+
+def _lesson_answer(row, phone_clean, digits, speech):
+    """Act on one answer in a lesson. Needs the live-games lock."""
+    step, board = _lesson_step(row), _practice_board(row)
+    is_move = isinstance(step, lessons.Move)
+    if row.question:
+        settled = _practice_settle(row, board, digits, speech)
+        if settled:
+            return settled
+
+    command = {"1": "repeat", "2": "hint", "3": "show", "4": "stop"}.get(digits) if digits else None
+    if digits and not command:
+        return _practice_say(row, "Press 1 to repeat, 2 for a hint, 3 for the answer, or 4 to stop.")
+    if speech:
+        illegal = False
+        if is_move:
+            named = speech_moves.squares(speech)
+            asks = {"what", "what's", "whats", "which"} & set(speech.lower().replace("\u2019", "'").split())
+            if asks and named:
+                request.turn_result = "command"
+                return _practice_say(row, _square_query_to_speech(board, named[0]) + ". What is your move?")
+            reading = speech_moves.interpret(speech, board)
+            if reading.moves:
+                return _practice_reading(row, board, reading)
+            illegal = reading.kind == "illegal"
+            if illegal and len(named) == 1 and not any(t.kind == "piece" for t in speech_moves.tokenize(speech)):
+                # Only the square, which means a pawn. Here it is clear, so teach the full way to say it
+                for uci in step.accept or ():
+                    move = chess.Move.from_uci(uci)
+                    if chess.square_name(move.to_square) == named[0]:
+                        return _lesson_next(row, f"Yes! Next time, say the piece too: {_san_to_speech(board.san(move))}.")
+        else:
+            right = lessons.judge(step, speech)
+            if right:
+                request.turn_result = "played"
+                return _lesson_next(row, f"{PRAISE[row.ply % len(PRAISE)]} {step.done}".strip())
+            if right is False:
+                return _lesson_wrong(row, "Not quite.")
+
+        wanted = _wanted(speech)
+        if wanted == "lesson":
+            following = int(row.item) + 1 if "next" in speech.lower().split() else int(row.item)
+            return _new_lesson(phone_clean, lessons.asked_for(speech) or following)
+        if wanted == "puzzle" and _library:
+            return _new_puzzle(phone_clean)
+        command = "stop" if wanted in ("game", "none") else _puzzle_command(speech)
+        if not command and illegal:
+            return _lesson_wrong(row, "That isn't possible here.")
+        if not command:
+            _bump_call_stats(retries=1)
+            return _practice_say(row, "Sorry, I didn't catch that. Say repeat to hear it again, or say hint.")
+
+    request.turn_result = "command"
+    if command == "stop":
+        db.session.delete(row)
+        db.session.commit()
+        return make_twiml_response("<Say>Okay.</Say><Redirect>/api/voice?back=1</Redirect>")
+    if command == "skip":
+        return _lesson_next(row, "Okay.")
+    if command == "show":
+        return _lesson_next(row, f"The answer is {_lesson_solution(step, board)}.")
+    db.session.commit()
+    if command == "hint":
+        return _practice_say(row, step.reminder)
+    if command == "help":
+        return _practice_say(row, "You can say: repeat, hint, show me the answer, skip, or stop. " + step.text)
+    return _practice_say(row, step.text)
+
+
+def _lesson_solution(step, board):
+    if isinstance(step, lessons.Move):
+        move = chess.Move.from_uci(step.accept[0]) if step.accept else next(iter(board.legal_moves))
+        return _san_to_speech(board.san(move))
+    if isinstance(step.accept, str):
+        return " ".join(step.accept)
+    return step.accept if isinstance(step.accept, int) else step.accept[0]
+
+
+def _lesson_move(row, board, move):
+    step = _lesson_step(row)
+    played = _san_to_speech(board.san(move))
+    if step.accept is not None and move.uci() not in step.accept:
+        return _lesson_wrong(row, f"{played} is possible, but it's not what I asked for.")
+    request.turn_result = "played"
+    return _lesson_next(row, f"{PRAISE[row.ply % len(PRAISE)]} {played}. {step.done}".strip())
+
+
+def _lesson_wrong(row, message):
+    request.turn_result = "played"
+    row.wrong += 1
+    _puzzle_step(row)
+    more = " Or say: show me the answer." if row.wrong >= 2 else ""
+    return _practice_say(row, f"{message} {_lesson_step(row).reminder} Try again.{more}")
+
+
+def _lesson_next(row, message):
+    """Go on to the next try, or end the lesson."""
+    number, lesson = int(row.item), lessons.LESSONS[int(row.item) - 1]
+    row.ply += 1
+    row.wrong = 0
+    if row.ply < len(lesson.steps):
+        _puzzle_step(row)
+        return _practice_say(row, f"{message} {_lesson_step(row).text}")
+    row.result = "done"
+    user = _caller_user(row.caller)
+    user.lessons_done = max(user.lessons_done or 0, number)
+    _puzzle_step(row)
+    if number < len(lessons.LESSONS):
+        return _practice_say(row, f"{message} That was lesson {number}.")
+    finished = f"{message} That was the last lesson. Well done!"
+    if _library:
+        return _new_puzzle(row.caller, f"{finished} Now try a real puzzle. It is checkmate in one move.", theme="mateIn1")
+    return _practice_say(row, finished)
 
 
 if __name__ == "__main__":

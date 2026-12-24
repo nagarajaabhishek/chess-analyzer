@@ -15,6 +15,7 @@ def test_each_call_has_its_own_game(phone, number):
     one.say("e4")
     two.call()
     two.say("new")
+    two.say("play")  # rather than a lesson first
     games = db.session.query(Game).all()
     assert len(games) == 2 and len({g.user_phone for g in games}) == 2
     assert "you played e 5" not in two.say("e4")

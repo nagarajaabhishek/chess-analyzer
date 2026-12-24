@@ -129,13 +129,14 @@ def test_second_run_does_nothing():
 
 
 def test_puzzles_move_too():
-    user(WEB, puzzle_level=1200)
-    user(CALL, puzzle_level=900)
+    user(WEB, puzzle_level=1200, lessons_done=3)
+    user(CALL, puzzle_level=900, lessons_done=5)
     add_game(WEB, source="analyzed")
     db.session.add_all([PuzzleResult(caller=c, puzzle_id=i, result="solved") for c, i in ((WEB, "a"), (WEB, "b"), (CALL, "b"))])
     db.session.add_all([Practice(caller=c, kind="puzzle", item=i, updated_at=datetime(2026, 1, day))
                         for c, i, day in ((WEB, "newer", 2), (CALL, "older", 1))])
     merge()
     assert db.session.get(User, CALL).puzzle_level == 1200
+    assert db.session.get(User, CALL).lessons_done == 5
     assert sorted((r.caller, r.puzzle_id) for r in db.session.query(PuzzleResult)) == [(CALL, "a"), (CALL, "b")]
     assert [(r.caller, r.item) for r in db.session.query(Practice)] == [(CALL, "newer")]
