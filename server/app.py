@@ -41,7 +41,7 @@ tasks = {}  # In-memory task store
 # ── Database Configuration ──
 from models import db, AuthSession, User, Game, CallLog, CallTurn, EventLog, Feedback
 import speech_moves
-from phone_numbers import NANP_ONLY_MSG, canonical, canonical_nanp
+from phone_numbers import NANP_ONLY_MSG, canonical, canonical_nanp, is_hidden
 
 raw_db_url = os.environ.get("DATABASE_URL", "").strip()
 if raw_db_url:
@@ -1071,6 +1071,8 @@ def _apply_ratings(game, result):
     white_score = {"1-0": 1.0, "0-1": 0.0, "1/2-1/2": 0.5}[result]
     if game.source == "voice_pvp":
         sides = [(game.white_phone, white_score, game.black_phone), (game.black_phone, 1.0 - white_score, game.white_phone)]
+    elif _is_guest(game.user_phone):
+        return {}
     else:
         phone = game.user_phone
         sides = [(phone, white_score if _caller_color(game, phone) == "white" else 1.0 - white_score, None)]
@@ -1306,10 +1308,22 @@ def voice_caller(view_func):
             response.headers["X-Call-Id"] = request.call_sid
             response.headers["Access-Control-Expose-Headers"] = "X-Call-Id"
             return response
-        request.caller_phone = canonical(request.values.get("From", "")) or "test_phone"
         request.call_sid = request.values.get("CallSid", "")
+        request.caller_phone = _caller_key(request.values.get("From", ""), request.call_sid)
         return twilio_webhook(logged)(*args, **kwargs)
     return wrapper
+
+
+def _caller_key(from_number, call_sid):
+    """The player a phone call belongs to. A hidden number gets a guest for this call only,
+    otherwise all hidden callers would share one player and one game."""
+    if is_hidden(from_number):
+        return "guest_" + hashlib.sha256(call_sid.encode()).hexdigest()[:20]
+    return canonical(from_number)
+
+
+def _is_guest(phone_clean):
+    return phone_clean.startswith("guest_")
 
 
 def _web_call_id(phone_clean):
@@ -1410,6 +1424,8 @@ def send_postgame_sms(to_phone: str, game_id: str, result_speech: str, move_coun
     Runs in a background thread so it never blocks the TwiML response.
     Silently skips if Twilio credentials are not configured.
     """
+    if _is_guest(to_phone):
+        return
     if not all([TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER]):
         print("⚠️  Post-game SMS skipped — Twilio credentials incomplete.")
         return
@@ -2380,13 +2396,13 @@ def _touch_call_log(phone_clean, game_id=None):
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     log = db.session.execute(select(CallLog).filter_by(call_sid=call_sid)).scalars().first()
     if not log:
-        web = request.is_web_call
+        web, guest = request.is_web_call, _is_guest(phone_clean)
         prior_calls = db.session.execute(
             select(func.count(CallLog.id)).filter(CallLog.phone_number == phone_clean, PHONE_CALLS)
         ).scalar() or 0
-        log = CallLog(id=str(uuid.uuid4()), call_sid=call_sid, phone_number=phone_clean,
+        log = CallLog(id=str(uuid.uuid4()), call_sid=call_sid, phone_number=None if guest else phone_clean,
                       started_at=now, call_type="web" if web else "inbound",
-                      first_call=not web and prior_calls == 0)
+                      first_call=not web and not guest and prior_calls == 0)
         db.session.add(log)
     log.ended_at = now
     if game_id and not log.game_id:
@@ -2430,12 +2446,13 @@ def voice_call_status():
     if not call_sid:
         return ("", 204)
     from_phone = request.values.get("From", "")
-    phone_clean = canonical(from_phone)
+    caller = _caller_key(from_phone, call_sid)
+    phone_clean = None if _is_guest(caller) else caller
     with app.app_context():
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         log = db.session.execute(select(CallLog).filter_by(call_sid=call_sid)).scalars().first()
         if not log:
-            log = CallLog(id=str(uuid.uuid4()), call_sid=call_sid, phone_number=phone_clean or None, started_at=now, call_type="inbound")
+            log = CallLog(id=str(uuid.uuid4()), call_sid=call_sid, phone_number=phone_clean, started_at=now, call_type="inbound")
             db.session.add(log)
         log.ended_at = now
         log.hangup_reason = request.values.get("CallStatus", "") or None
@@ -2443,6 +2460,12 @@ def voice_call_status():
         if duration.isdigit():
             log.duration_seconds = int(duration)
         db.session.commit()
+        if _is_guest(caller):  # nobody can call back into this game
+            with _live_games():
+                game = find_active_live_game(caller)
+                if game:
+                    _abort_game(game)
+                    db.session.commit()
     return ("", 204)
 
 
@@ -2782,8 +2805,10 @@ def voice_call():
                 # Skipped when the web lobby already supplies an explicit elo.
                 calibrated = request.values.get("calibrated", "")
                 if is_new_user and not calibrated and not elo_raw.isdigit():
-                    twiml = """
-                    <Say>Welcome to ChessNow! I'm Thara, your chess companion. So I can match your strength: are you new to chess, a casual player, or a rated player? Press 1 for new, 2 for casual, or 3 for rated.</Say>
+                    hidden = ("Your number is hidden, so this game ends with the call and is not rated. "
+                              if _is_guest(phone_clean) else "")
+                    twiml = f"""
+                    <Say>Welcome to ChessNow! I'm Thara, your chess companion. {hidden}So I can match your strength: are you new to chess, a casual player, or a rated player? Press 1 for new, 2 for casual, or 3 for rated.</Say>
                     <Gather input="dtmf speech" numDigits="1" action="/api/voice/calibrate" timeout="6" speechTimeout="auto" hints="new, beginner, casual, rated, experienced">
                         <Say>Say new, casual, or rated. Or press 1, 2, or 3.</Say>
                     </Gather>

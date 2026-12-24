@@ -18,6 +18,16 @@ def canonical(raw):
     return digits
 
 
+# What arrives instead of a number when the caller hides it. Twilio sends "anonymous";
+# some networks still spell a word on the phone keys, e.g. 266696687 for ANONYMOUS.
+_HIDDEN = {"", "7378742833", "2562533", "8656696", "8566696", "266696687", "86282452253"}
+
+
+def is_hidden(raw):
+    """Whether this caller ID is no real number."""
+    return re.sub(r"[^0-9]", "", raw or "") in _HIDDEN
+
+
 def canonical_nanp(raw):
     """Like canonical(), but None unless it is a US or Canadian number."""
     key = canonical(raw)
