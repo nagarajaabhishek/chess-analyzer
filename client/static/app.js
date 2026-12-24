@@ -1363,14 +1363,15 @@ function getBoardSize() {
   if (isMobile) {
     const widthFit = Math.max(240, Math.min(Math.floor(layoutInner - evalBar), 480));
 
-    // Short phones / landscape: keep the whole board clear of the docked buttons —
-    // but never below 280px, where the page scrolls instead.
+    // Short phones / landscape: keep the whole board and two rows of moves clear of the
+    // docked buttons — but never below 236px, where the page scrolls instead.
+    const UNDER_BOARD = 164; // player, best line, two rows of moves
     const actionBar = document.getElementById("mobile-action-bar");
     if (!boardRow || !actionBar || !actionBar.offsetHeight) return widthFit;
     const aboveBoard = boardRow.getBoundingClientRect().top + window.scrollY; // top bar + player
     const dock = window.innerHeight - actionBar.getBoundingClientRect().top + 8;
-    const heightFit = Math.floor(window.innerHeight - aboveBoard - dock);
-    return Math.max(Math.min(widthFit, 280), Math.min(widthFit, heightFit));
+    const heightFit = Math.floor(window.innerHeight - aboveBoard - dock - UNDER_BOARD);
+    return Math.max(Math.min(widthFit, 236), Math.min(widthFit, heightFit));
   }
 
   // Desktop: board + sidebar share one row — grow to fill height/width like Chess.com.
@@ -1440,8 +1441,10 @@ function sizeMobileMoves() {
   const COACH_ROOM = 62;
   const scroller = $("view-analysis").scrollTop + window.scrollY;
   const top = list.getBoundingClientRect().top + scroller;
-  const room = dock.getBoundingClientRect().top - top - COACH_ROOM;
-  list.style.height = `${Math.round(Math.max(76, Math.min(room, 260)))}px`;
+  const room = dock.getBoundingClientRect().top - top - 6;
+  // Short phones: the moves come first, the coach is a small scroll away
+  const height = room - COACH_ROOM >= 100 ? room - COACH_ROOM : room;
+  list.style.height = `${Math.round(Math.max(76, Math.min(height, 260)))}px`;
   markActiveMove(); // keep the current move in view at the new height
 }
 
@@ -2292,7 +2295,9 @@ function markActiveMove() {
     const strip = mobList.getBoundingClientRect();
     const item = mobActive.getBoundingClientRect();
     if (item.top < strip.top || item.bottom > strip.bottom) {
-      mobList.scrollTop += (item.top + item.bottom) / 2 - (strip.top + strip.bottom) / 2;
+      // One row above it when there is room, so whole rows show
+      const above = strip.height > 2.5 * item.height ? item.height + 2 : 0;
+      mobList.scrollTop += item.top - strip.top - above - 5;
     }
   }
 }
@@ -3122,11 +3127,25 @@ function renderMobileMoveList() {
     addMoves(varMoves, block, path);
     parent.appendChild(block);
   };
-  const addMoves = (moves, parent, path) => moves.forEach((move, idx) => {
-    parent.appendChild(makeMobileMoveItem(move, idx, path));
-    (move.variations || []).forEach((varMoves, varIdx) =>
-      addLine(varMoves, parent, [...path, { moveIdx: idx, varIdx }]));
-  });
+  const addMoves = (moves, parent, path) => {
+    let pair = null; // White's and Black's move side by side; a side line starts a new pair
+    moves.forEach((move, idx) => {
+      if (!pair || move.color === "white") {
+        pair = document.createElement("div");
+        pair.className = `mobile-move-pair${move.color === "white" ? "" : " starts-black"}`;
+        const num = document.createElement("span");
+        num.className = "mobile-move-num";
+        num.textContent = move.move_num + (move.color === "white" ? "." : "…");
+        pair.appendChild(num);
+        parent.appendChild(pair);
+      }
+      pair.appendChild(makeMobileMoveItem(move, idx, path));
+      (move.variations || []).forEach((varMoves, varIdx) => {
+        addLine(varMoves, parent, [...path, { moveIdx: idx, varIdx }]);
+        pair = null;
+      });
+    });
+  };
 
   (state.result?.root_variations || []).forEach((varMoves, varIdx) =>
     addLine(varMoves, list, [{ moveIdx: -1, varIdx, root: true }]));
@@ -3138,11 +3157,6 @@ function makeMobileMoveItem(move, idx, path) {
   item.className = "mobile-move-item";
   item.dataset.idx = idx;
   item.dataset.path = JSON.stringify(path);
-
-  const numSpan = document.createElement("span");
-  numSpan.className = "mobile-move-num";
-  numSpan.textContent = move.move_num + (move.color === "white" ? "." : "...");
-  item.appendChild(numSpan);
 
   const sanSpan = document.createElement("span");
   sanSpan.innerHTML = formatSanWithSymbol(move.san);

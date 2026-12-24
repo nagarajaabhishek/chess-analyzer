@@ -3158,7 +3158,7 @@ button.engine-line-clickable:focus-visible {
   .mobile-moves-scroll {
     display: flex;
     align-items: center;
-    gap: 4px 8px;
+    gap: 2px 0;
     flex-wrap: wrap;
     align-content: flex-start;
     height: 80px; /* until sizeMobileMoves() measures the real space */
@@ -3178,6 +3178,9 @@ button.engine-line-clickable:focus-visible {
     -ms-overflow-style: none;  /* IE and Edge */
     scrollbar-width: none;  /* Firefox */
   }
+  /* Two full moves to a row, White and Black in their own columns */
+  .mobile-move-pair { display: flex; align-items: center; flex: 0 0 50%; min-width: 0; }
+  .mobile-move-num { flex: 0 0 26px; font-size: 13px; text-align: right; }
   .mobile-move-item {
     font-size: 15px;
     font-weight: 500;
@@ -3185,11 +3188,24 @@ button.engine-line-clickable:focus-visible {
     cursor: pointer;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    min-height: 30px;
-    padding: 3px 6px;
+    gap: 3px;
+    flex: 0 0 calc(50% - 13px);
+    min-height: 32px;
+    padding: 3px 2px 3px 5px;
     border-radius: 4px;
+    white-space: nowrap;
   }
+  .starts-black > .mobile-move-num + .mobile-move-item { margin-left: calc(50% - 13px); }
+  .mobile-variation .mobile-move-pair { flex: 0 0 auto; }
+  .mobile-variation .mobile-move-pair .mobile-move-item { flex: 0 0 auto; margin-left: 0; }
+  @media (max-width: 340px) {
+    .mobile-move-num { flex-basis: 21px; font-size: 12px; }
+    .mobile-move-item { font-size: 14px; gap: 2px; padding: 3px 0 3px 3px; }
+    .mobile-bottom-bar { gap: 4px; }
+    .mobile-bottom-bar .ctrl-btn-mobile { min-width: 40px; }
+  }
+  /* Routine moves stay quieter, but readable */
+  .mobile-move-item .cls-mark--quiet { opacity: .8; filter: none; }
   /* An explored line: its own indented rows, so the game around it stays readable */
   .mobile-variation {
     display: flex;
@@ -3287,15 +3303,15 @@ button.engine-line-clickable:focus-visible {
     border-radius: 10px;
     color: var(--on-accent);
     font-family: var(--font);
-    font-size: 14px;
+    font-size: clamp(13px, 3.6vw, 14px);
+    line-height: 1.2;
     font-weight: 700;
     min-height: 48px;
-    padding: 0 8px;
+    padding: 0 6px;
     cursor: pointer;
     box-shadow: 0 4px 12px rgba(212,160,85,0.25);
-    flex: 0 0 112px; /* fixed, so the step buttons don't shift as its label changes */
+    flex: 0 0 clamp(76px, 28.7vw, 112px); /* fixed, so the step buttons don't shift as its label changes */
     text-align: center;
-    white-space: nowrap;
   }
   .btn-mobile-primary-next:active {
     filter: brightness(0.92);
@@ -3314,7 +3330,7 @@ button.engine-line-clickable:focus-visible {
 
   /* Compact analysis topbar */
   .analysis-topbar { padding: 8px 12px 0; gap: 10px; }
-  .back-btn { padding: 7px 12px; font-size: 13px; white-space: nowrap; flex-shrink: 0; }
+  .back-btn { padding: 7px 14px; font-size: 14px; white-space: nowrap; flex-shrink: 0; }
 
   /* Player bars flush against board */
   .player-bar { padding: 4px 2px; }
@@ -3362,7 +3378,9 @@ button.engine-line-clickable:focus-visible {
     padding: 12px 14px;
   }
   .kpi-title {
-    font-size: 10px;
+    font-size: 12px;
+    text-transform: none;
+    letter-spacing: 0;
     margin-bottom: 4px;
   }
   .kpi-value {
@@ -4864,6 +4882,7 @@ input[type="date"].club-input::-webkit-date-and-time-value { text-align: left; }
 .my-game-open strong { font-size: 15px; }
 .my-game-open span { font-size: 13px; color: var(--text-2); }
 .my-game .btn-small { min-height: 40px; }
+.my-game [data-delete] .icon, .my-games-empty { display: none; } /* phones only */
 
 .rec-form label { display: block; margin-bottom: 14px; font-size: 13px; color: var(--text-2); }
 .rec-form .club-input { margin-top: 4px; }
@@ -5039,7 +5058,38 @@ button.footer-link { padding: 0; }
 @media (max-width: 900px) {
   #view-my-games .club-head { gap: 8px; }
   #view-my-games .club-head h2 { font-size: clamp(17px, 5.4vw, 22px); white-space: nowrap; }
-  #view-my-games .club-head button { min-height: 40px; padding: 6px clamp(6px, 2.2vw, 14px); font-size: 12px; white-space: nowrap; }
+  #view-my-games .club-head button { min-height: 44px; padding: 6px clamp(6px, 2.2vw, 14px); font-size: 13px; white-space: nowrap; }
+  #my-games-export, #rec-edit { min-height: 44px; }
+  .my-game [data-delete] { display: grid; place-items: center; width: 44px; min-height: 44px; padding: 0; border-color: transparent; background: none; color: var(--text-2); }
+  .my-game [data-delete] span { display: none; }
+  .my-game [data-delete] .icon { display: block; width: 20px; height: 20px; }
+  .my-games-empty { display: block; margin: 4px 0 24px; font-size: 14px; color: var(--text-2); }
+  .my-games-empty .btn { width: 100%; min-height: 48px; margin-top: 12px; justify-content: center; }
+
+  /* Easier to tap */
+  .back-btn { min-height: 44px; }
+  .home-player { min-width: 44px; text-align: right; }
+
+  /* Play */
+  #view-play .bot-selector-card p, #view-play .pvp-challenge-card p { font-size: 14px; line-height: 1.45; color: var(--text-2); }
+  #view-play h3 { font-size: 16px; }
+  .bot-select-dropdown, .pvp-challenge-row input { min-height: 48px; font-size: 16px; color: var(--text); }
+  .pvp-challenge-row button, .bot-selector-row button { min-height: 48px; }
+  .pvp-challenge-status { font-size: 14px; color: var(--text-2); }
+  .kpi-hint { font-size: 12px; color: var(--text-2); }
+  .saved-games-header { font-size: 13px; color: var(--text-2); }
+  .pvp-pending-item, .pvp-pending-item.empty { font-size: 14px; color: var(--text-2); }
+  .pvp-pending-item button { min-height: 44px; font-size: 14px; }
+  .pvp-pending-card:has(.pvp-pending-list:empty) { display: none; }
+
+  /* Tables in the guides: one block per command instead of three narrow columns */
+  .command-table, .command-table tbody, .command-table tr, .command-table td { display: block; }
+  .command-table thead { display: none; }
+  .command-table tr { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .command-table tr:last-child { border-bottom: 0; }
+  .command-table td { padding: 2px 0; border: 0; overflow-wrap: anywhere; }
+  .command-table td:first-child { color: var(--text); }
+  .command-table td:last-child::before { content: "→ "; color: var(--accent); }
   .rec-game { padding: 0 10px calc(84px + env(safe-area-inset-bottom, 0px)); }
   /* Keeps the analysis switch clear of the docked buttons */
   .rec-status { margin: 6px 0 4px; }
