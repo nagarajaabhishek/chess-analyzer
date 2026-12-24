@@ -17,15 +17,17 @@ Written 2026-12-23. Covers the landing sections of `#view-home` in `client/stati
 | 3 | Local analysis | Summary and variation screenshots, what each rating means, four steps from import to export | Analyze a game |
 | 4 | Voice | In development. An example exchange in the server's own wording. Phone number unchanged | Existing call link and web lobby |
 | 5 | Club games | Engine off while recording, saved after every move | Record a game, My games |
-| 6 | Analyzer forms | Existing `#section-analysis`, not changed | |
-| 7 | Use it on any device | Browser on phones and computers, no store version, source on GitHub | Start in this browser, View on GitHub |
-| 8 | Common questions | Four short answers | All questions |
-| 9 | Live phone games | Existing feed, not changed | |
+| 6 | How ChessNow compares | Three-row table against Chess.com and Chessigma, date checked | See the full comparison (`/pages/compare.html`) |
+| 7 | Analyzer forms | Existing `#section-analysis`, not changed | |
+| 8 | Use it on any device | Browser on phones and computers, no store version, source on GitHub | Start in this browser, View on GitHub |
+| 9 | Common questions | Four short answers | All questions |
+| 10 | Live phone games | Existing feed, not changed | |
 
 The menu has no FAQ link; the footer and the questions section link to it. The Play Lobby carries an "Under construction" banner at every width.
 
 ## Rules for the copy
 
+- Comparisons: use only facts from the other product's own pages, show the date and sources, and say what they do better. Free, unlimited, on-device review is not unique to ChessNow; Chessigma offers it too. Update the home table and `pages/compare.html` together.
 - Main message: local, private and free. Tie it to analysis and saved games. Never write that nothing leaves the device: Chess.com import, voice, fonts and images do use the internet.
 - Say only what was tried in the app or read in the code.
 - Say plainly that recorded games live in this browser only, and that clearing site data deletes them.

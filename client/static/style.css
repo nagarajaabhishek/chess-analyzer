@@ -717,8 +717,11 @@ body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
 .get-grid > div { display: flex; flex-direction: column; align-items: flex-start; }
 .get-grid .btn { margin-top: auto; }
 .get-grid p { margin-bottom: 22px; }
-.get-grid .btn-secondary { background: rgba(36, 26, 15, 0.6); border: 1px solid var(--border-2); color: var(--text); }
-.get-grid .btn-secondary:hover { border-color: var(--accent); }
+.landing-wide .btn-secondary { background: rgba(36, 26, 15, 0.6); border: 1px solid var(--border-2); color: var(--text); }
+.landing-wide .btn-secondary:hover { border-color: var(--accent); }
+
+.landing-wide > .landing-note { margin-top: 18px; font-size: 14px; color: var(--text-2); }
+#section-compare .compare-table { margin: 0 0 28px; }
 
 /* Voice: an example turn, written out */
 .talk { display: flex; flex-direction: column; gap: 10px; margin: 0 0 24px; }
@@ -4281,6 +4284,7 @@ button.engine-line-clickable:focus-visible {
 }
 .footer-links {
   display: flex;
+  flex-wrap: wrap;
   gap: 20px;
 }
 .footer-link {
@@ -4394,6 +4398,9 @@ input:focus-visible, button:focus-visible, a:focus-visible, [role="button"]:focu
   display: flex;
   flex-direction: column;
 }
+/* These pages have no menu button, so the header stays on phones */
+.content-page-body .header { display: block !important; }
+.content-page-body .header nav { height: 100%; }
 .content-container {
   max-width: 800px;
   margin: 110px auto 80px;
@@ -4523,6 +4530,22 @@ input:focus-visible, button:focus-visible, a:focus-visible, [role="button"]:focu
 }
 .command-table tr:last-child td {
   border-bottom: none;
+}
+/* Comparison tables: one labelled block per row on phones */
+.content-container--wide { max-width: 1080px; }
+.content-container--wide a { color: var(--accent); }
+.content-container--wide > p, .content-container--wide li { max-width: 760px; }
+.content-container--wide ul { margin: 0 0 20px; padding-left: 24px; }
+.compare-table { table-layout: fixed; }
+.compare-table th, .compare-table td { vertical-align: top; line-height: 1.5; }
+.compare-table thead td { background: rgba(28, 20, 12, 0.7); }
+.compare-table tbody th { width: 20%; }
+.compare-table td[data-label="ChessNow"] { color: var(--text); background: rgba(212, 160, 85, 0.1); }
+@media (max-width: 700px) {
+  .compare-table thead { display: none; }
+  .compare-table tr, .compare-table tbody th, .compare-table td { display: block; width: auto; }
+  .compare-table tbody td { padding: 10px 16px; border-bottom: 0; }
+  .compare-table td::before { content: attr(data-label); display: block; font-size: 13px; font-weight: 600; color: var(--accent); }
 }
 .command-table code {
   font-size: 13px;

@@ -72,7 +72,7 @@
         "name": "What does use the internet?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Importing from Chess.com sends the username you enter to Chess.com. When you review an imported or pasted game, the two player names are looked up there to show their flags. Names in games you record are never sent. Voice play, phone sign-in and games with friends use the ChessNow server. The website also loads fonts and some images from other sites, and counts taps on the call button without recording who tapped."
+          "text": "Importing from Chess.com sends the username you enter to Chess.com. When you review an imported or pasted game, the two player names are looked up there to show their flags. Names in games saved in My games are never sent. Voice play, phone sign-in and games with friends use the ChessNow server. The website also loads fonts and some images from other sites, and counts taps on the call button without recording who tapped."
         }
       },
       {
@@ -117,6 +117,14 @@
       },
       {
         "@type": "Question",
+        "name": "Can I add other games to My games?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Choose Import in My games to add PGN files or pasted games. To keep a Chess.com game, open its review and save it from the Export sheet."
+        }
+      },
+      {
+        "@type": "Question",
         "name": "Can I lose my recorded games?",
         "acceptedAnswer": {
           "@type": "Answer",
@@ -145,6 +153,14 @@
         "acceptedAnswer": {
           "@type": "Answer",
           "text": "Games you recorded in ChessNow, public Chess.com games loaded by username, and any standard game you paste or upload as a PGN. You don't need to log in to Chess.com."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What about Chess.com daily games I'm still playing?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "They are listed as in progress and link to Chess.com. ChessNow doesn't analyze them until they finish, because using an engine during a game breaks Chess.com's rules."
         }
       },
       {
@@ -380,6 +396,7 @@
     <a href="#analysis" class="nav-drawer-link">Analyze</a>
     <a href="#my-games" class="nav-drawer-link">My Games</a>
     <a href="#voice-commands" class="nav-drawer-link">Voice Guide</a>
+    <a href="/pages/compare.html" class="nav-drawer-link">Compare</a>
     <a href="#about" class="nav-drawer-link">About</a>
     <button type="button" class="nav-drawer-link btn-feedback">Send feedback</button>
   </nav>
@@ -569,6 +586,7 @@
         <ul class="landing-list">
           <li><strong>Engine off while you record.</strong> No score, no arrows, no hints.</li>
           <li><strong>One switch per game.</strong> Turn analysis on when you want the review, and off again if you don't.</li>
+          <li><strong>Keep other games there too.</strong> Import PGN files, or save a Chess.com game from its review.</li>
           <li><strong>Easy to find later.</strong> Search My games by name, event, date or description, and delete what you don't need.</li>
         </ul>
         <div class="landing-actions">
@@ -581,6 +599,27 @@
         <figure class="landing-shot"><img src="/images/record-phone.webp" width="750" height="1520" loading="lazy" alt="Recording a club game on a phone: the board, the moves so far, the result, and the analysis switch turned off."/></figure>
         <figure class="landing-shot"><img src="/images/my-games-phone.webp" width="750" height="1020" loading="lazy" alt="My games on a phone: a searchable list of four recorded games with dates and results."/></figure>
       </div>
+    </div>
+  </section>
+
+  <!-- COMPARISON. Keep in step with pages/compare.html -->
+  <section class="home-features" id="section-compare">
+    <div class="landing-wide">
+      <div class="landing-lead">
+        <h2 class="section-title">How ChessNow compares</h2>
+        <p>Chess.com and Chessigma review games too, and each does some things better. Here is the short version.</p>
+      </div>
+      <table class="command-table compare-table">
+        <caption class="sr-only">Short comparison of ChessNow, Chess.com and Chessigma</caption>
+        <thead><tr><td></td><th scope="col">ChessNow</th><th scope="col">Chess.com</th><th scope="col">Chessigma</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Free game reviews</th><td data-label="ChessNow">No limit</td><td data-label="Chess.com">One full review a day</td><td data-label="Chessigma">No limit</td></tr>
+          <tr><th scope="row">Where your games are kept</th><td data-label="ChessNow">In your own browser</td><td data-label="Chess.com">In your Chess.com account</td><td data-label="Chessigma">On a page anyone with the link can open</td></tr>
+          <tr><th scope="row">What it does best</th><td data-label="ChessNow">Private reviews and recording club games</td><td data-label="Chess.com">Playing people online, puzzles and lessons</td><td data-label="Chessigma">Training plans, puzzles and Lichess games</td></tr>
+        </tbody>
+      </table>
+      <div class="landing-actions"><a href="/pages/compare.html" class="btn btn-secondary">See the full comparison</a></div>
+      <p class="landing-note">Checked against each product's own pages on December 23, 2026.</p>
     </div>
   </section>
 
@@ -704,6 +743,7 @@
         <a href="#record" class="footer-link">Record a game</a>
         <a href="#my-games" class="footer-link">My games</a>
         <a href="/faq" class="footer-link">FAQ</a>
+        <a href="/pages/compare.html" class="footer-link">Compare</a>
         <a href="/accessibility" class="footer-link">Accessibility</a>
         <a href="/guides/blindfold-chess" class="footer-link">Blindfold Guide</a>
         <a href="/guides/voice-commands" class="footer-link">Voice Reference</a>
