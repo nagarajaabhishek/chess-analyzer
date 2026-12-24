@@ -5273,6 +5273,19 @@ function initPhoneAuth() {
     });
   }
 
+  $("btn-sign-out").addEventListener("click", async () => {
+    try {
+      await fetch("/api/auth/signout", {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${localStorage.getItem("sessionToken")}` }
+      });
+    } catch (_) {} // offline: at least this browser forgets the sign-in
+    localStorage.removeItem("userPhone");
+    localStorage.removeItem("sessionToken");
+    window.location.hash = "home";
+    window.location.reload(); // clears the saved games and challenges on screen
+  });
+
   // Play Lobby Lobby: Back to home
   const playBackBtn = $("play-back");
   if (playBackBtn) {

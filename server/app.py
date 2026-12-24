@@ -39,7 +39,7 @@ sock = Sock(app)
 tasks = {}  # In-memory task store
 
 # ── Database Configuration ──
-from models import db, User, Game, CallLog, EventLog, Feedback
+from models import db, AuthSession, User, Game, CallLog, EventLog, Feedback
 import speech_moves
 from phone_numbers import NANP_ONLY_MSG, canonical, canonical_nanp
 
@@ -829,32 +829,37 @@ def live_eval():
 
 # ── Account Authentication & Database Operations ──
 
-session_tokens = {}  # token -> {"phone": phone_clean, "expires_at": timestamp}
+SIGN_IN_DAYS = 30
 pending_otps = {}    # phone_clean -> {"code": otp_code, "created_at": timestamp, "attempts": int}
 otp_rate_limits = {} # phone_clean -> last_request_timestamp
 
 def _prune_expired_sessions_and_otps():
-    """Periodically clear expired OTPs and session tokens to free memory."""
+    """Forget expired codes and sign-ins."""
     now = time.time()
     # Prune expired OTPs (older than 5 mins)
     expired_otps = [phone for phone, data in list(pending_otps.items()) if now - data["created_at"] > 300]
     for phone in expired_otps:
         pending_otps.pop(phone, None)
         
-    # Prune expired sessions
-    expired_sessions = [tok for tok, data in list(session_tokens.items()) if now > data["expires_at"]]
-    for tok in expired_sessions:
-        session_tokens.pop(tok, None)
+    db.session.execute(db.delete(AuthSession).where(AuthSession.expires_at <= _utc_now()))
+    db.session.commit()
+
+
+def _utc_now():
+    return datetime.fromtimestamp(time.time(), timezone.utc).replace(tzinfo=None)
+
+
+def _token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
 
 def get_phone_for_token(token):
-    """Retrieve the phone number if the session token is valid and not expired."""
-    if not token or token not in session_tokens:
+    """The phone number of a sign-in that is valid and not expired, else None."""
+    if not token or not isinstance(token, str):
         return None
-    token_data = session_tokens[token]
-    if time.time() > token_data["expires_at"]:
-        session_tokens.pop(token, None)
-        return None
-    return token_data["phone"]
+    sign_in = db.session.get(AuthSession, _token_hash(token))
+    return sign_in.phone_number if sign_in and sign_in.expires_at > _utc_now() else None
+
 
 def token_required(view_func):
     """Authenticate requests via Bearer token in the Authorization header or token query/JSON param."""
@@ -871,7 +876,7 @@ def token_required(view_func):
         if not phone_clean:
             return jsonify({"error": "Unauthorized session token"}), 401
             
-        request.phone_clean = phone_clean
+        request.phone_clean, request.session_token = phone_clean, token
         return view_func(*args, **kwargs)
     return wrapper
 
@@ -986,22 +991,28 @@ def auth_verify():
         pending_otps.pop(phone_clean, None)
 
         token = "token_" + str(uuid.uuid4())
-        # Set session expiration (30 days)
-        session_tokens[token] = {
-            "phone": phone_clean,
-            "expires_at": time.time() + 30 * 24 * 60 * 60
-        }
+        db.session.add(AuthSession(token_hash=_token_hash(token), phone_number=phone_clean,
+                                   expires_at=_utc_now() + timedelta(days=SIGN_IN_DAYS)))
 
         # Ensure user exists in DB
         user = db.session.get(User, phone_clean)
         if not user:
             user = User(phone_number=phone_clean)
             db.session.add(user)
-            db.session.commit()
+        db.session.commit()
 
         return jsonify({"status": "success", "phone": phone_clean, "token": token})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/auth/signout", methods=["POST"])
+@token_required
+def auth_sign_out():
+    """End this sign-in; other devices stay signed in."""
+    db.session.execute(db.delete(AuthSession).where(AuthSession.token_hash == _token_hash(request.session_token)))
+    db.session.commit()
+    return jsonify({"status": "signed_out"})
 
 
 @app.route("/api/games", methods=["GET"])

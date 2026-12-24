@@ -16,6 +16,17 @@ class User(db.Model):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
+class AuthSession(db.Model):
+    """One website sign-in. Only a hash of its token is kept, so the table alone signs nobody in."""
+    __tablename__ = "auth_sessions"
+    token_hash = db.Column(db.String(64), primary_key=True)
+    phone_number = db.Column(db.String(30), nullable=False, index=True)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
 class CallLog(db.Model):
     """One row per inbound Twilio call — the raw material for retention metrics
     (repeat-caller rate, call duration, games per caller)."""
