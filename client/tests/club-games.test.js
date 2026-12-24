@@ -16,7 +16,20 @@ const game = {
 
 test("a saved game comes back unchanged", () => {
   const back = plain(fromPgn("g1", toPgn(game, { internal: true })));
-  assert.deepEqual(back, { id: "g1", damaged: false, ...game });
+  const saved = Object.fromEntries(Object.keys(game).map(key => [key, back[key]]));
+  assert.deepEqual(saved, game);
+  assert.equal(back.damaged, false);
+});
+
+test("an imported game keeps its clock times and extra tags until its moves change", () => {
+  const imported = fromPgn("g", '[White "A"]\n[Site "Lichess"]\n[WhiteElo "1500"]\n\n1. e4 { [%clk 0:05:00] } e5 *');
+  const same = toPgn(imported);
+  assert.match(same, /%clk 0:05:00/);
+  assert.match(same, /\[Site "Lichess"\]/);
+  assert.match(same, /\[WhiteElo "1500"\]/);
+  const longer = toPgn({ ...imported, sans: ["e4", "e5", "Nf3"] });
+  assert.doesNotMatch(longer, /%clk/);
+  assert.deepEqual(plain(fromPgn("g", longer).sans), ["e4", "e5", "Nf3"]);
 });
 
 test("castling, promotion and a long game survive", () => {
