@@ -783,14 +783,27 @@
       </div>
     </div>
     <div>
-      <h2>Live Voice Play</h2>
-      <p class="page-sub">Play chess hands-free using your phone or browser speech recognition</p>
+      <h2><span class="web-only">Live Voice Play</span><span class="app-only">Play by voice</span></h2>
+      <p class="page-sub"><span class="web-only">Play chess hands-free using your phone or browser speech recognition</span><span class="app-only">Call Thara and play a whole game by speaking your moves</span></p>
     </div>
   </div>
 
-  <p class="lobby-banner" role="note"><strong>Under construction.</strong> The Play Lobby is still being built. Some parts don't work properly yet, especially games against friends.</p>
+  <p class="lobby-banner app-only" role="note"><strong>Under construction.</strong> Voice play is still being built, and Thara sometimes mishears a move.</p>
+  <p class="lobby-banner web-only" role="note"><strong>Under construction.</strong> The Play Lobby is still being built. Some parts don't work properly yet, especially games against friends.</p>
 
-  <div class="play-section">
+  <!-- The apps have no server address, so they offer the phone line and nothing that needs an account -->
+  <div class="play-section app-only">
+    <div class="bot-selector-card">
+      <h3>Call Thara</h3>
+      <p>Thara is the computer opponent on the ChessNow phone line. Say a move such as "Knight f3", and she answers with hers.</p>
+      <a href="tel:+14243776693" class="btn btn-primary play-call-link">📞 Call +1 (424) 377-6693</a>
+      <p>You need no account. Your phone company's normal call rates apply, and the line takes calls from the US and Canada.</p>
+    </div>
+    <a href="#voice-commands" class="home-pgn-toggle">What you can say
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>
+  </div>
+
+  <div class="play-section web-only">
     <div class="bot-selector-card">
       <h3>🤖 Call Thara</h3>
       <p>Thara is your chess assistant and companion. She dynamically matches your Elo rating (±20 Elo) for a formal, balanced game.</p>

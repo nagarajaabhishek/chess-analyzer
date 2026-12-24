@@ -484,6 +484,8 @@ function handleHashRouting() {
     if (window.innerWidth > 900) $("username-input")?.focus({ preventScroll: true });
   } else if (hash === "#games" && window.innerWidth <= 900) {
     redirectRoute("home"); // phones have one list of games, on Home
+  } else if (hash === "#voice-games" && window.IS_APP) {
+    redirectRoute("play"); // needs a sign-in, which the apps can't do
   } else if (hash === "#stats" || hash === "#voice-games") {
     // Phones only: two parts of the games page without its list
     if (!window.HomePage) return; // page just opened: js/home.js comes back here when it has loaded

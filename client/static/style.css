@@ -4236,6 +4236,7 @@ button.engine-line-clickable:focus-visible {
   grid-column: 1 / -1;
 }
 
+#view-play .play-call-link { margin: 4px 0 14px; text-decoration: none; }
 #view-play .bot-selector-card,
 #view-play .pvp-challenge-card,
 #view-play .pvp-pending-card {
