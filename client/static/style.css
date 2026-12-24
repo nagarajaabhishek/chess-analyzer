@@ -1230,6 +1230,16 @@ body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
   font-weight: 600;
   color: var(--text-2);
 }
+.profile-sign-out {
+  background: none;
+  border: 0;
+  padding: 4px;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}
 
 .page-header h2 {
   font-size: 22px;

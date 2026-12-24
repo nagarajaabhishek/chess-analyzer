@@ -9,6 +9,8 @@ class User(db.Model):
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     elo = db.Column(db.Integer, default=1000)
     sms_opt_out = db.Column(db.Boolean, default=False)  # STOP replies / Twilio 21610
+    puzzle_level = db.Column(db.Integer, nullable=True)  # difficulty of the next puzzle; None before the first
+    lessons_done = db.Column(db.Integer, nullable=True)  # the highest lesson finished; None before the first
     
     # Relationship to games
     games = db.relationship("Game", backref="user", lazy=True, cascade="all, delete-orphan")
@@ -16,8 +18,19 @@ class User(db.Model):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
+class AuthSession(db.Model):
+    """One website sign-in. Only a hash of its token is kept, so the table alone signs nobody in."""
+    __tablename__ = "auth_sessions"
+    token_hash = db.Column(db.String(64), primary_key=True)
+    phone_number = db.Column(db.String(30), nullable=False, index=True)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
 class CallLog(db.Model):
-    """One row per inbound Twilio call — the raw material for retention metrics
+    """One row per phone call, or per web call (call_type "web") — the raw material for retention metrics
     (repeat-caller rate, call duration, games per caller)."""
     __tablename__ = "call_logs"
     id = db.Column(db.String(36), primary_key=True)
@@ -28,7 +41,7 @@ class CallLog(db.Model):
     duration_seconds = db.Column(db.Integer, nullable=True)  # authoritative, from Twilio CallDuration
     game_id = db.Column(db.String(36), db.ForeignKey("games.id"), nullable=True)
     hangup_reason = db.Column(db.String(30), nullable=True)  # CallStatus at completion: completed|busy|failed|no-answer|canceled
-    call_type = db.Column(db.String(30), nullable=True)     # type of call e.g. inbound
+    call_type = db.Column(db.String(30), nullable=True)     # "inbound" (phone) | "web"
 
     # Activation & ASR-health instrumentation (product-expansion-v2 item 3)
     first_call = db.Column(db.Boolean, default=False)       # this phone's first-ever call
@@ -36,6 +49,53 @@ class CallLog(db.Model):
     speech_retries = db.Column(db.Integer, default=0)       # empty/unparseable/illegal inputs
     confirm_prompts = db.Column(db.Integer, default=0)      # low-confidence confirmation loops triggered
     first_move_at = db.Column(db.DateTime, nullable=True)   # when the first successful move landed
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
+
+class CallTurn(db.Model):
+    """One exchange in a call: where it was and how it went. Never what was said, the
+    move or the phone number. Deleted after 90 days."""
+    __tablename__ = "call_turns"
+    id = db.Column(db.String(36), primary_key=True)
+    call_sid = db.Column(db.String(64), nullable=False, index=True)  # call_logs.call_sid
+    created_at = db.Column(db.DateTime, nullable=False, index=True)
+    step = db.Column(db.String(30), nullable=False)    # last part of the address: voice, process_move, ...
+    result = db.Column(db.String(20), nullable=False)  # played | confirm | command | misheard | silence | error | other
+    confidence = db.Column(db.Float, nullable=True)    # of Twilio's speech recognition
+    server_ms = db.Column(db.Integer, nullable=False)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
+
+class Practice(db.Model):
+    """The puzzle or lesson a caller is working on. One row per caller; replaced by the next one."""
+    __tablename__ = "practice"
+    caller = db.Column(db.String(30), primary_key=True)
+    call_sid = db.Column(db.String(64), nullable=False, default="")  # the call it was last used in
+    kind = db.Column(db.String(10), nullable=False)      # puzzle | lesson
+    item = db.Column(db.String(20), nullable=False)      # puzzle id, or the lesson's number
+    ply = db.Column(db.Integer, nullable=False, default=0)    # puzzle: moves made, the opponent's included; lesson: tries finished
+    step = db.Column(db.Integer, nullable=False, default=0)   # goes up with every answer that counted
+    wrong = db.Column(db.Integer, nullable=False, default=0)
+    hints = db.Column(db.Integer, nullable=False, default=0)
+    question = db.Column(db.Text, nullable=True)         # JSON [kind, UCI moves], e.g. "did you mean ...?"
+    result = db.Column(db.String(10), nullable=True)     # None while open, then solved | helped | shown | done
+    updated_at = db.Column(db.DateTime, nullable=False, index=True)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
+
+class PuzzleResult(db.Model):
+    """A puzzle this caller has finished, so that it doesn't come again."""
+    __tablename__ = "puzzle_results"
+    caller = db.Column(db.String(30), primary_key=True)
+    puzzle_id = db.Column(db.String(20), primary_key=True)
+    result = db.Column(db.String(10), nullable=False)    # solved | helped | shown
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)

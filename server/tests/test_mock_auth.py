@@ -15,6 +15,7 @@ if "app" not in sys.modules:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import app as server
+from models import AuthSession, db
 
 PHONE = "15550001111"
 TWILIO = ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_PHONE_NUMBER")
@@ -31,8 +32,17 @@ def clean(monkeypatch):
         monkeypatch.setattr(server, name, "")
     for name in ("ALLOW_MOCK_AUTH", "ENV", "FLASK_ENV"):
         monkeypatch.delenv(name, raising=False)
-    for store in (server.session_tokens, server.pending_otps, server.otp_rate_limits):
+    for store in (server.pending_otps, server.otp_rate_limits):
         store.clear()
+    with server.app.app_context():
+        db.session.execute(db.delete(AuthSession))
+        db.session.commit()
+
+
+def sign_ins():
+    """The token hashes of everyone who is signed in."""
+    with server.app.app_context():
+        return set(db.session.execute(db.select(AuthSession.token_hash)).scalars())
 
 
 def request_code():
@@ -48,7 +58,7 @@ def assert_closed():
     assert response.status_code == 500
     assert PHONE in server.pending_otps  # so verify() reaches the code comparison
     assert verify("123456").status_code == 400
-    assert not server.session_tokens
+    assert not sign_ins()
 
 
 def test_closed_by_default_without_twilio():
@@ -81,7 +91,7 @@ def test_flag_is_ignored_when_twilio_is_configured(monkeypatch):
     monkeypatch.setenv("ALLOW_MOCK_AUTH", "true")
     assert request_code().get_json()["mock"] is False  # the blocked SMS send is caught
     assert verify("123456").status_code == 400
-    assert not server.session_tokens
+    assert not sign_ins()
 
 
 def test_works_locally_when_enabled(monkeypatch):
@@ -89,7 +99,7 @@ def test_works_locally_when_enabled(monkeypatch):
     assert request_code().get_json()["mock"] is True
     response = verify("123456")
     assert response.status_code == 200
-    assert response.get_json()["token"] in server.session_tokens
+    assert server._token_hash(response.get_json()["token"]) in sign_ins()
 
 
 def test_the_real_code_still_works(monkeypatch):

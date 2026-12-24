@@ -332,17 +332,15 @@
   </div>
   <div class="call-feedback-bubble" id="call-feedback" aria-live="polite" role="status">"Waiting for speech..."</div>
 
-  <!-- On-screen equivalents of the phone-keypad shortcuts (1=resign, 2=draw, 3=takeback) —
-       a browser/mobile caller has no keypad to press, so give them buttons instead. -->
+  <!-- On-screen equivalents of the phone-keypad shortcuts (1=resign, 2=draw, 3=takeback). -->
   <div class="call-action-row" id="call-action-buttons">
     <button class="call-action-btn" id="btn-call-resign">Resign</button>
     <button class="call-action-btn" id="btn-call-draw">Draw</button>
     <button class="call-action-btn" id="btn-call-takeback">Takeback</button>
   </div>
 
-  <!-- Fallback move entry for browsers/devices without SpeechRecognition (notably iOS/Safari,
-       which WebKit has never implemented) — auto-shown in that case, always available otherwise. -->
-  <div class="call-text-fallback hidden" id="call-text-fallback">
+  <!-- Typing always works, also without a microphone or speech recognition. -->
+  <div class="call-text-fallback" id="call-text-fallback">
     <label for="call-text-input" class="sr-only">Type your move</label>
     <input type="text" id="call-text-input" placeholder="Type your move, e.g. Nf3" autocomplete="off"/>
     <button id="btn-call-text-send">Send</button>
@@ -784,6 +782,7 @@
       <div class="profile-tag hidden" id="play-profile-tag">
         <span class="profile-avatar" id="play-profile-avatar">?</span>
         <span class="profile-username" id="play-profile-name"></span>
+        <button type="button" class="profile-sign-out" id="btn-sign-out">Sign out</button>
       </div>
     </div>
     <div>
@@ -1447,6 +1446,7 @@
 <script src="/js/game-lines.js"></script>
 <script src="/js/club-games.js"></script>
 <script src="/js/drive-backup.js"></script>
+<script src="/js/voice-call.js"></script>
 <script src="/app.js"></script>
 <script src="/js/widgets.js"></script>
 <script src="/js/home.js"></script>

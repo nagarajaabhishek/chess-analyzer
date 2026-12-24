@@ -2,7 +2,7 @@
 import os
 import sys
 import tempfile
-import time
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import requests
@@ -18,6 +18,8 @@ if "app" not in sys.modules:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import app as server
+import commentary
+from models import AuthSession, db
 
 SECRET = "secret-detail-4242"
 PHONE = "15550001111"
@@ -50,7 +52,7 @@ def test_unsigned_refused_by_default():
 
 @pytest.mark.parametrize("path", [
     "/api/voice", "/api/voice/calibrate", "/api/voice/process_move", "/api/voice/process_promotion",
-    "/api/voice/confirm_move", "/api/voice/play_again", "/api/voice/call_status",
+    "/api/voice/confirm_move", "/api/voice/menu", "/api/voice/practice", "/api/voice/practice/answer", "/api/voice/call_status",
 ])
 def test_every_voice_webhook_is_refused(path):
     assert server.app.test_client().post(path).status_code == 403
@@ -98,12 +100,13 @@ def test_gemini_key_is_sent_in_a_header(monkeypatch):
         sent.update(kwargs, url=url)
         response = requests.Response()
         response.status_code = 200
-        response._content = b'{"candidates": [{"content": {"parts": [{"text": "Good move."}]}}]}'
+        response._content = b'{"candidates": [{"content": {"parts": [{"text": "Good move."}]}, "finishReason": "STOP"}]}'
         return response
 
-    monkeypatch.setattr(server, "GEMINI_API_KEY", SECRET)
-    monkeypatch.setattr(server.requests, "post", post)
-    assert server.generate_bot_commentary(1200, "e4", "e5") == "Good move."
+    monkeypatch.delenv("THARA_LOCAL_AI", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", SECRET)
+    monkeypatch.setattr(commentary.requests, "post", post)
+    assert commentary.ask_ai("Say something.") == "Good move."
     assert sent["headers"] == {"x-goog-api-key": SECRET}
     assert SECRET not in sent["url"]
 
@@ -113,9 +116,10 @@ def test_gemini_failure_does_not_log_the_key(monkeypatch, capsys):
         # What requests raises, quoting the value, when a key was pasted with a line break.
         raise requests.exceptions.InvalidHeader(f"Invalid header value: {headers['x-goog-api-key']!r}")
 
-    monkeypatch.setattr(server, "GEMINI_API_KEY", SECRET)
-    monkeypatch.setattr(server.requests, "post", post)
-    assert server.generate_bot_commentary(1200, "e4", "e5") == ""
+    monkeypatch.delenv("THARA_LOCAL_AI", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", SECRET)
+    monkeypatch.setattr(commentary.requests, "post", post)
+    assert commentary.ask_ai("Say something.") == ""
     output = capsys.readouterr()
     assert "InvalidHeader" in output.out
     assert SECRET not in output.out + output.err
@@ -136,14 +140,16 @@ def boom(*args, **kwargs):
     ("POST", "/api/auth", "_prune_expired_sessions_and_otps"),
     ("POST", "/api/auth/verify", "_prune_expired_sessions_and_otps"),
     ("GET", f"/api/games?phone={PHONE}", "db.session.execute"),
-    ("POST", "/api/voice/challenge", "db.session.get"),
+    ("POST", "/api/voice/challenge", "_live_games"),
     ("GET", f"/api/voice/pending_challenges?phone={PHONE}", "db.session.execute"),
-    ("POST", "/api/voice/decline_challenge", "db.session.get"),
+    ("POST", "/api/voice/decline_challenge", "_live_games"),
     ("POST", "/api/metrics/event", "db.session.commit"),
 ])
 def test_errors_are_logged_but_not_returned(monkeypatch, caplog, method, path, breaks):
-    monkeypatch.setitem(server.session_tokens, "test-session",
-                        {"phone": PHONE, "expires_at": time.time() + 60})
+    with server.app.app_context():
+        db.session.merge(AuthSession(token_hash=server._token_hash("test-session"), phone_number=PHONE,
+                                     expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=1)))
+        db.session.commit()
     target = server
     *parents, name = breaks.split(".")
     for parent in parents:
