@@ -5125,6 +5125,9 @@ button.footer-link { padding: 0; }
 }
 @media (max-width: 900px) {
   .club-head { padding-left: 56px; } /* clears the fixed menu button */
+  #view-my-games .club-head { gap: 8px; }
+  #view-my-games .club-head h2 { font-size: clamp(17px, 5.4vw, 22px); white-space: nowrap; }
+  #view-my-games .club-head button { min-height: 40px; padding: 6px clamp(6px, 2.2vw, 14px); font-size: 12px; white-space: nowrap; }
   .rec-game { padding: 0 10px calc(84px + env(safe-area-inset-bottom, 0px)); }
   /* Keeps the analysis switch clear of the docked buttons */
   .rec-status { margin: 6px 0 4px; }
