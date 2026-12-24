@@ -13,8 +13,8 @@
 | Platform | Status |
 |----------|--------|
 | Web | Run it locally with the steps below |
-| iPhone | Build it with Xcode. Not on the App Store yet |
-| Android | App in development |
+| iPhone | [chessnow-ios](https://github.com/nagarajaabhishek/chessnow-ios): build it with Xcode. Not on the App Store yet |
+| Android | [chessnow-android](https://github.com/nagarajaabhishek/chessnow-android): app in development |
 
 ## What does use the internet
 
@@ -24,7 +24,7 @@ Analysis and saved games stay on your device. Loading games by username contacts
 
 ## Get started
 
-Full setup, checklists, and iOS notes:
+Full setup and checklists:
 
 **→ [`client/README.md`](client/README.md)**
 
@@ -48,7 +48,7 @@ ChessNow Analyzer (`client/`) is the active focus. ChessNow Voice (`server/`), c
 The product name is always **ChessNow**. The iOS bundle ID, `com.abhisheknagaraja.chesslens`, is permanent and must never change.
 
 ```text
-client/          Analyzer UI, Stockfish WASM, Capacitor iOS
+client/          Analyzer UI and Stockfish WASM, also shown by the apps
 server/          Voice bot + optional API (not needed for Analyzer daily work); tests: server/tests/README.md
 projects/        Product specs / OpenSpec notes
 ```
