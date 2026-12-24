@@ -1049,7 +1049,7 @@ async function startAnalysis(game, opts = {}) {
   setLoadingProgress(0, 0);
   $("loading-progress").textContent = "Starting…";
   const depthNote = { quick: "quick pass", deep: "deep pass" }[state.analysisMode] || "";
-  setAnalysisLoadingMeta(["Stockfish 19", depthNote, "runs in your browser"].filter(Boolean).join(" · "));
+  setAnalysisLoadingMeta(["Stockfish 19", depthNote, window.IS_APP ? "runs on this device" : "runs in your browser"].filter(Boolean).join(" · "));
   const cancelBtn = $("btn-cancel-analysis");
   if (cancelBtn) cancelBtn.classList.remove("hidden");
 
@@ -1207,7 +1207,7 @@ function renderAnalysis(result) {
     if (bannerText) {
       bannerText.textContent = hasVars
         ? "Cached review (includes your variations)."
-        : "Cached review from this browser.";
+        : "Saved review from this device.";
     }
   }
 

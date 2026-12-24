@@ -400,7 +400,7 @@
     <a href="#my-games" class="nav-drawer-link nav-drawer-link--in-bar">My Games</a>
     <a href="#faq" class="nav-drawer-link">FAQ</a>
     <a href="#voice-commands" class="nav-drawer-link">Voice Guide</a>
-    <a href="/pages/compare.html" class="nav-drawer-link">Compare</a>
+    <a href="/pages/compare.html" class="nav-drawer-link web-only">Compare</a>
     <a href="#about" class="nav-drawer-link">About</a>
     <button type="button" class="nav-drawer-link btn-feedback">Send feedback</button>
   </nav>
@@ -607,7 +607,7 @@
   </section>
 
   <!-- COMPARISON. Keep in step with pages/compare.html -->
-  <section class="home-features" id="section-compare">
+  <section class="home-features web-only" id="section-compare">
     <div class="landing-wide">
       <div class="landing-lead">
         <h2 class="section-title">How ChessNow compares</h2>
@@ -636,7 +636,7 @@
       <div class="analysis-card-wrap">
         <div class="search-card">
           <h3 class="search-card-title">Analyze Chess.com Profile</h3>
-          <p class="search-card-sub">Run Stockfish 19 locally in your browser — zero cloud footprint.</p>
+          <p class="search-card-sub">Run Stockfish 19 locally <span class="web-only">in your browser</span><span class="app-only">on this device</span> — zero cloud footprint.</p>
           <div class="search-row">
             <div class="input-wrap">
               <span class="input-icon">♙</span>
@@ -665,7 +665,7 @@
         </button>
         <div class="search-card" id="pgn-card" style="margin-top:16px;">
           <h3 class="search-card-title">Or paste a PGN</h3>
-          <p class="search-card-sub">Lichess, Chess.com export, or OTB scoresheet — analysed entirely in your browser.</p>
+          <p class="search-card-sub">Lichess, Chess.com export, or OTB scoresheet — analysed entirely <span class="web-only">in your browser</span><span class="app-only">on this device</span>.</p>
           <label for="pgn-input" class="sr-only">PGN text</label>
           <textarea id="pgn-input" class="pgn-input" rows="5" placeholder="[Event &quot;…&quot;]&#10;1. e4 e5 2. Nf3 …"></textarea>
           <div class="search-row" style="margin-top:10px; gap:8px;">
@@ -1050,7 +1050,7 @@
              aria-label="Analysis progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
           <div id="progress-bar" class="progress-bar"></div>
         </div>
-        <div id="loading-meta" class="loading-meta">Stockfish 19 · runs in your browser</div>
+        <div id="loading-meta" class="loading-meta">Stockfish 19</div>
         <p id="analysis-load-error" class="inline-error hidden" role="alert"></p>
         <button type="button" id="btn-cancel-analysis" class="btn btn-ghost">Cancel</button>
         <button type="button" id="btn-analysis-error-back" class="btn btn-primary hidden">← Back to games</button>
@@ -1245,7 +1245,7 @@
         </div>
 
         <div id="cache-banner" class="cache-banner hidden" role="status">
-          <span class="cache-banner-text">Cached review from this browser.</span>
+          <span class="cache-banner-text">Saved review from this device.</span>
           <div class="cache-banner-actions">
             <button type="button" id="btn-reanalyze" class="btn btn-ghost btn-small" title="Re-run Stockfish; your variations are kept">Re-analyse</button>
             <button type="button" id="btn-dismiss-cache" class="cache-banner-close" aria-label="Dismiss">×</button>
@@ -1361,7 +1361,7 @@
       <p>ChessNow is an open source chess app that does two things. It analyzes your chess games locally, on your own phone or computer, for free. And it lets you play chess by voice, over a phone call, without looking at a board. Voice play is still in development.</p>
 
       <h3>Why the analysis is local</h3>
-      <p>Most of the work in reviewing a game is done by a chess engine. ChessNow runs that engine, Stockfish 19, inside your browser. Your device does the work, so there is no subscription, no account and no queue, and the games you record or paste in stay with you.</p>
+      <p>Most of the work in reviewing a game is done by a chess engine. ChessNow runs that engine, Stockfish 19, <span class="web-only">inside your browser</span><span class="app-only">inside the app</span>. Your device does the work, so there is no subscription, no account and no queue, and the games you record or paste in stay with you.</p>
 
       <h3>Made for club players</h3>
       <p>Games at a club are easy to lose. ChessNow gives you a scoresheet with the engine off, saves after every move and keeps the list in My games. When you want to know what happened, switch analysis on for that game.</p>
@@ -1370,7 +1370,8 @@
       <p>A game you can play by speaking works on a walk, in the kitchen, or for someone who can't see or doesn't want a screen. It is also good blindfold practice: you hold the position in your head and ask <em>"what's on e4?"</em> when you lose track. Thara, the computer opponent, answers on any phone.</p>
 
       <h3>What isn't finished</h3>
-      <p>Voice play sometimes mishears moves, and the Play Lobby is under construction. Recorded games stay in one browser and don't sync between devices. There is no App Store or Google Play version.</p>
+      <p class="web-only">Voice play sometimes mishears moves, and the Play Lobby is under construction. Recorded games stay in one browser and don't sync between devices. There is no App Store or Google Play version.</p>
+      <p class="app-only">Voice play sometimes mishears moves, and for now it works only over a phone call. Recorded games stay on this device and don't sync to others.</p>
 
       <h3>Open source</h3>
       <p>ChessNow is free software under the GNU General Public License v3.0. The code is on <a href="https://github.com/nagarajaabhishek/chess-analyzer" target="_blank" rel="noopener">GitHub</a>, where you can report problems or help build it.</p>
