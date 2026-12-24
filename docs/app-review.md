@@ -4,7 +4,7 @@ Reviewed 2026-12-24. Review only: no app code was changed.
 
 **Update, 24 December 2026:** changes 1 to 5 in the ranked list are now made in `client/static`, one commit each. They were checked on a small Android emulator (360x640) and an iPhone SE simulator. The rest of this report describes the apps before those changes.
 
-**Still open, Android:** in a review, the emulator (Android 16, WebView 133) draws parts of the board a second time in the gaps between cards, and at 412 px width over the player and best-line rows. It happens with and without these changes. The page itself is correct: Chromium's own capture of it is clean. Check it on a real Android phone before a release.
+**Still open, Android:** in a review, the emulator (Android 16, WebView 133) draws parts of the board a second time, at 412 px width over the player and best-line rows. It happens with and without these changes. The same review is clean in Chrome 133 on that emulator, and clean in the app with `--disable-gpu-rasterization`, so the fault is in how the emulator's web view draws with its graphics chip, not in the page. That makes a real phone unlikely to show it, but none was available to confirm. Check one before a release.
 
 ## 1. Verdict
 
