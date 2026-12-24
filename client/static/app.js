@@ -539,6 +539,8 @@ async function customFetch(url) {
     try {
       const response = await window.Capacitor.Plugins.CapacitorHttp.get({
         url: url,
+        connectTimeout: 15000, // without these a silent server holds the request for ten minutes
+        readTimeout: 15000,
         headers: {
           "User-Agent": "ChessNow/1.0.0 (contact: support@chessnow.app)"
         }
@@ -4522,7 +4524,11 @@ async function fetchGamesDirect(username, count = 20) {
   const allGames = [];
   for (let i = archives.length - 1; i >= 0 && allGames.length < count; i--) {
     const r = await chessComFetchWithRetry(archives[i]);
-    if (!r.ok) continue;
+    if (!r.ok) {
+      // Without the newest month, old games would look like the latest ones
+      if (i === archives.length - 1) throw new Error(`Chess.com couldn't send your latest games (${r.status}). Try again in a minute.`);
+      continue;
+    }
     const d = await r.json();
     const monthGames = d.games || [];
     allGames.push(...monthGames);

@@ -10,7 +10,7 @@
 
 window.HomePage = (() => {
   const KEY = "chessnow_home";
-  const FRESH_MS = 2 * 60 * 1000; // coming back to Home sooner than this doesn't ask again
+  const FRESH_MS = 30 * 1000; // coming back to Home sooner than this doesn't ask again
   const SHOWN = 10; // then "Show more" opens the rest
   const TIME = { daily: ["☀️", "Daily"], rapid: ["⏱️", "Rapid"], blitz: ["⚡", "Blitz"], bullet: ["🚀", "Bullet"] };
   const RESULT = { Win: ["＋", "Won"], Loss: ["－", "Lost"], Draw: ["＝", "Draw"] };
@@ -18,6 +18,7 @@ window.HomePage = (() => {
   let data = null;    // { username, ratings, ongoing, games, at }; ongoing is for the Games page
   let loading = "";   // the username being loaded
   let problem = "";
+  let nothingNew = false; // Refresh was tapped and Chess.com had no newer game
   let expanded = false;
   let scroll = 0;     // where the list was when a review opened
 
@@ -54,15 +55,17 @@ window.HomePage = (() => {
     }
   }
 
-  async function load(username) {
+  async function load(username, tapped = false) {
     if (same(loading, username)) return;
     loading = username;
     problem = "";
+    nothingNew = false;
     render();
     try {
       const [games, ongoing, ratings] = await Promise.all(
         [fetchGamesDirect(username), fetchOngoingGames(username), fetchRatings(username)]);
       if (loading !== username) return; // another player was chosen meanwhile
+      nothingNew = tapped && same(data?.username, username) && data.games[0]?.url === games[0]?.url;
       data = { username, ratings, ongoing, games, at: Date.now() };
       save();
       window.Widgets?.gamesLoaded(username, games);
@@ -91,6 +94,7 @@ window.HomePage = (() => {
     if (!same(data?.username, username)) expanded = false;
     data = { username, games, ongoing, ratings: same(data?.username, username) ? data.ratings : [], at: Date.now() };
     loading = problem = "";
+    nothingNew = false;
     save();
     render();
     fetchRatings(username).then(ratings => {
@@ -167,7 +171,8 @@ window.HomePage = (() => {
     $("home-refresh").disabled = !!loading;
     $("home-refresh").textContent = loading ? "Refreshing…" : "Refresh";
     const note = problem ? `${problem}${shown ? " These are the games from last time." : ""}`
-      : loading && !shown ? `Loading games for ${username}…` : "";
+      : loading && !shown ? `Loading games for ${username}…`
+      : nothingNew && shown ? `Chess.com has no newer finished games for ${username}. A new game can take a few minutes to appear there.` : "";
     $("home-note").textContent = note;
     $("home-note").classList.toggle("hidden", !note);
     $("home-retry").classList.toggle("hidden", !problem);
@@ -186,13 +191,15 @@ window.HomePage = (() => {
   }
 
   function init() {
-    $("home-refresh").addEventListener("click", () => load(player()));
+    $("home-refresh").addEventListener("click", () => load(player(), true));
     $("home-more").addEventListener("click", () => { expanded = true; render(); });
     $("home-retry").addEventListener("click", () => load(player()));
     $("home-history").addEventListener("click", e => {
       const row = e.target.closest("[data-game]");
       if (row) review(Number(row.dataset.game));
     });
+    // Phones keep the app open in the background for days, so look again on the way back
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) show(); });
     show();
     if (["#stats", "#voice-games"].includes(window.location.hash)) handleHashRouting(); // reloaded there
   }
