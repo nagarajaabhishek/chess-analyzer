@@ -75,12 +75,12 @@ Merge the website part first, written so it does nothing when the native part is
 
 **Names both sides depend on.** Renaming one breaks an app without breaking the website:
 
-- `ChessNowWidgets`, the iPhone plugin used by `widgets.js`
+- `ChessNowWidgets` and `ChessNowGoogleAuth`, the iPhone plugins used by `widgets.js` and `drive-backup.js`
 - `window.handleAndroidBack`, called by Android's `MainActivity.java`
 - the `chessnow://` links opened by widgets
 - the `games` folder and the PGN file format
 
-A website test should check the first two, with a comment pointing to the app repositories.
+A website test and a test in each app repository check the first two.
 
 **Checks**
 
@@ -92,7 +92,7 @@ A website test should check the first two, with a comment pointing to the app re
 
 Dependabot also watches Capacitor in each app. Keep both apps on the same Capacitor version.
 
-**Releases and licence.** Each app has its own version tags. The GPL requires offering the full source of each released app, including the screens. GitHub's automatic source download leaves out linked repositories, so attach a complete source archive to every app release and name the `web/` commit. The layout does not settle whether App Store terms fit GPL code owned by others, such as Stockfish. Check that before a store release. This is not legal advice.
+**Releases and licence.** Each app has its own version tags. The GPL requires offering the full source of each released app, including the screens. GitHub's automatic source download leaves out linked repositories, so every app release gets a complete source archive that names the `web/` commit. It also includes the Stockfish source, because the npm package holds only the compiled engine. The layout does not settle whether App Store terms fit GPL code owned by others, such as Stockfish. Check that before a store release. This is not legal advice.
 
 ## 5. How to tell it is time
 
@@ -134,13 +134,14 @@ for b in $(git branch --format='%(refname:short)' --no-merged main); do git diff
 ```
 
 - [ ] No session is working on the apps.
-- [ ] The user says go, and approves the new repositories' names, owner, and whether they are public. Suggested: `chessnow-ios` and `chessnow-android`, public like the current one.
+- [x] Names and visibility: `chessnow-ios` and `chessnow-android`, both public (confirmed by the user, 2026-12-24).
+- [ ] The user says go for pushing and for creating the repositories.
 
 Useful but not required first: splitting `app.js` (about 6,000 lines) by feature. It stays in the website repository, so it can happen before or after.
 
 ## 6. The split, step by step
 
-Every product keeps building throughout. The app folders are deleted from the website repository only at the end.
+Steps 2 to 4 and the clean-up in step 6 are scripted: see `scripts/split/README.md`. Every product keeps building throughout. The app folders are deleted from the website repository only at the end.
 
 1. **Mark the starting point.** Tag `main` as `before-split`. No app changes until step 6.
 2. **Build the iPhone repository locally.** Run `git subtree split --prefix=client/ios` in a temporary clone. It is built into git, copies the folder's history and leaves the original alone. Put the result under `ios/`, then add `web/`, the settings, package files, licence, checks and README.
@@ -156,22 +157,23 @@ Every product keeps building throughout. The app folders are deleted from the we
 
 ## 7. What was tested
 
-In a temporary copy, since deleted, with local stand-ins for the new repositories:
+Rehearsed with `scripts/split/split.py` in temporary copies on 2026-12-24, from the bottom-menu and Android branches, then from the finished `claude/combined` (`3a3d809`):
 
 | Test | Result |
 | --- | --- |
-| iPhone app and widgets, built for the Simulator from the new layout | Built. Bundled web files match; `Package.swift` unchanged |
-| Android debug app, built from the new layout | Built |
-| Copying the iPhone history with `git subtree split` | Worked: 8 commits |
+| Both apps built from the new repositories and from the source commit | IDs, versions, packages, project files and bundled web files match |
+| New builds installed over the old ones | Both apps open and keep the saved game (iPhone 17e simulator, Android emulator). The iPhone link `chessnow://games` and Android's Back button work |
+| Copying each app's history | Worked |
+| Source archive for a release | Built, with the website and Stockfish source |
+| Website clean-up patch | Applies; web tests pass |
 | Merging five finished branches (without the bottom menu) | Three small conflicts, settled automatically for the trial. Web scripts pass a syntax check; 32 client tests pass |
 
 Not tested:
 
-- the built apps were not opened
+- the full hand check in section 5, and real phones
 - signed builds
-- Capacitor 8.7.2 with the new app work
 - server tests on the merged copy
-- Dependabot updates between the repositories
+- the checks, releases and Dependabot settings on GitHub itself
 - Render's settings, including whether it deploys automatically
 
 This design has not had the independent "Goldfish" review from `docs/egm.md`.
