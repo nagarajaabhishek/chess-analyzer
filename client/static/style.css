@@ -38,6 +38,7 @@
 
   /* ── iOS Safe Area Insets Fallbacks ── */
   --safe-top: env(safe-area-inset-top, 0px);
+  --tab-bar: 56px; /* phone menu bar, without the home indicator area */
 
   /* ── Defined missing variables ── */
   --card-1:    var(--card);
@@ -184,7 +185,7 @@ body {
   white-space: nowrap;
 }
 
-/* ── Review sandwich menu (left) ── */
+/* ── Review menu button (left), larger screens only ── */
 .nav-sandwich {
   display: none;
   position: fixed;
@@ -231,6 +232,43 @@ body {
 body.nav-drawer-open .nav-sandwich-bars { background: transparent; }
 body.nav-drawer-open .nav-sandwich-bars::before { top: 0; transform: rotate(45deg); }
 body.nav-drawer-open .nav-sandwich-bars::after  { top: 0; transform: rotate(-45deg); }
+
+/* ── Phone menu bar (bottom) ── */
+.tab-bar {
+  display: none; /* phones only, see the 900px rules */
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 150;
+  height: calc(var(--tab-bar) + env(safe-area-inset-bottom, 0px));
+  padding: 0 max(4px, calc((100% - 520px) / 2)) env(safe-area-inset-bottom, 0px);
+  background: #1c140c;
+  border-top: 1px solid var(--border);
+}
+.tab-link {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  font-family: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tab-link .icon { width: 23px; height: 23px; }
+.tab-link.active-link { color: var(--accent); font-weight: 700; }
+.tab-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 10px; }
 
 .nav-drawer-backdrop {
   position: fixed;
@@ -2615,7 +2653,6 @@ button.engine-line-clickable:focus-visible {
     align-items: center;
     gap: 8px;
     min-height: 52px;
-    padding-left: 56px; /* clears the fixed menu button */
   }
   .mobile-home-brand .logo-text { font-size: 20px; }
 
@@ -2732,18 +2769,40 @@ button.engine-line-clickable:focus-visible {
   #section-analysis .btn { justify-content: center; }
   #section-analysis .section-container { max-width: 480px; padding: 0 16px; }
 
-  /* The top nav is hidden on phones, so the menu button has to be there on every
-     main screen, not just during a review */
-  .nav-sandwich { display: flex; }
-  /* Title beside the menu button, Refresh at the right, depth on its own full row */
+  /* The top nav is hidden on phones; the menu bar replaces it. A review and a game being
+     recorded have their own docked buttons there, and their own way back. */
+  .tab-bar { display: flex; }
+  .nav-sandwich, body.is-reviewing .nav-sandwich { display: none; }
+  body { padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom, 0px)); }
+  body.is-reviewing, body:has(#view-record.active #rec-game:not(.hidden)) { padding-bottom: 0; }
+  body.is-reviewing .tab-bar, body:has(#view-record.active #rec-game:not(.hidden)) .tab-bar { display: none; }
+  .view { min-height: calc(100dvh - var(--tab-bar) - env(safe-area-inset-bottom, 0px)); }
+  /* "More" is a sheet above the bar, without the pages the bar already has */
+  .nav-drawer {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    width: min(520px, 100%);
+    height: auto;
+    margin: 0 auto;
+    gap: 8px;
+    padding: 14px 18px calc(18px + env(safe-area-inset-bottom, 0px));
+    border: 1px solid var(--border);
+    border-bottom: 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    transform: translateY(105%);
+  }
+  body.nav-drawer-open .nav-drawer { transform: none; }
+  .nav-drawer-link--in-bar { display: none; }
+  .nav-drawer-close { width: 44px; height: 44px; }
+  /* Refresh at the right of the title, depth on its own full row */
   #view-games .page-header { position: relative; padding: 4px 16px 0; gap: 10px; }
-  #view-games .page-header > :first-child { min-height: 52px; padding: 0 96px 0 52px; }
+  #view-games .page-header > :first-child { min-height: 52px; padding: 0 96px 0 0; }
   #view-games .games-header-actions { width: 100%; margin: 0; }
   #btn-refresh-games { position: absolute; top: 6px; right: 16px; min-height: 40px; }
   #view-games .mode-selector { width: 100%; justify-content: space-between; }
   #view-games .mode-label { white-space: nowrap; }
   #view-games .games-tabs { margin: 12px 16px; }
-  #view-play .back-btn, #view-about .back-btn, #view-content .back-btn { margin-left: 56px; }
 
   /* ── Reclaim vertical header space on mobile ── */
   .header {
@@ -2865,14 +2924,12 @@ button.engine-line-clickable:focus-visible {
     display: none !important;
   }
   /* Phones have no sidebar header, so the top bar carries Back + opening during
-     review. It sits on the same row as the fixed menu button (left: 12px, 44px
-     wide) — the left padding clears it, so neither covers the player bar below.
-     Selector matches the specificity of the desktop "hide" rule it overrides. */
+     review. Selector matches the specificity of the desktop "hide" rule it overrides. */
   body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
     display: flex;
     min-height: 44px;
     margin-top: 6px;
-    padding: 0 16px 0 68px;
+    padding: 0 16px;
   }
   body.is-reviewing #view-analysis.is-reviewing .analysis-topbar .back-btn {
     min-height: 36px;
@@ -3058,7 +3115,7 @@ button.engine-line-clickable:focus-visible {
     bottom: max(8px, calc(env(safe-area-inset-bottom, 0px) - 16px)); /* just above the home indicator */
     width: min(480px, calc(100% - 24px));
     margin: 0 !important;
-    z-index: 200; /* under the menu button (220) and drawer (240) */
+    z-index: 200; /* under the More sheet (240) */
   }
   /* Room at the end of the page so the docked bar never covers the last card */
   body.is-reviewing #analysis-result.analysis-layout {
@@ -4879,7 +4936,6 @@ button.footer-link { padding: 0; }
   .rec-moves { height: 240px; }
 }
 @media (max-width: 900px) {
-  .club-head { padding-left: 56px; } /* clears the fixed menu button */
   #view-my-games .club-head { gap: 8px; }
   #view-my-games .club-head h2 { font-size: clamp(17px, 5.4vw, 22px); white-space: nowrap; }
   #view-my-games .club-head button { min-height: 40px; padding: 6px clamp(6px, 2.2vw, 14px); font-size: 12px; white-space: nowrap; }

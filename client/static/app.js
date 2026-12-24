@@ -278,10 +278,14 @@ function setReviewing(on) {
   if (!on) closeNavDrawer();
 }
 
+// Opened by the review menu button on larger screens and by "More" on phones
+function setMenuExpanded(on) {
+  ["nav-sandwich", "tab-more"].forEach(id => $(id)?.setAttribute("aria-expanded", String(on)));
+}
+
 function openNavDrawer() {
   const drawer = $("nav-drawer");
   const backdrop = $("nav-drawer-backdrop");
-  const btn = $("nav-sandwich");
   if (!drawer) return;
   drawer.hidden = false;
   if (backdrop) backdrop.hidden = false;
@@ -289,15 +293,14 @@ function openNavDrawer() {
   requestAnimationFrame(() => {
     requestAnimationFrame(() => document.body.classList.add("nav-drawer-open"));
   });
-  if (btn) btn.setAttribute("aria-expanded", "true");
+  setMenuExpanded(true);
 }
 
 function closeNavDrawer() {
   const drawer = $("nav-drawer");
   const backdrop = $("nav-drawer-backdrop");
-  const btn = $("nav-sandwich");
   document.body.classList.remove("nav-drawer-open");
-  if (btn) btn.setAttribute("aria-expanded", "false");
+  setMenuExpanded(false);
   // Wait for slide-out, then hide
   window.setTimeout(() => {
     if (document.body.classList.contains("nav-drawer-open")) return;
@@ -313,6 +316,7 @@ function toggleNavDrawer() {
 
 function initNavDrawer() {
   $("nav-sandwich")?.addEventListener("click", toggleNavDrawer);
+  $("tab-more")?.addEventListener("click", toggleNavDrawer);
   $("nav-drawer-close")?.addEventListener("click", closeNavDrawer);
   $("nav-drawer-backdrop")?.addEventListener("click", closeNavDrawer);
   document.querySelectorAll(".nav-drawer-link").forEach(link => {
@@ -431,8 +435,8 @@ function handleHashRouting() {
 
   renderMobileHome();
 
-  // Update active state visual indicators on header + drawer links
-  document.querySelectorAll(".nav-link, .nav-drawer-link").forEach(link => {
+  // Mark the current page in the header, the phone menu bar and its More sheet
+  document.querySelectorAll(".nav-link, .nav-drawer-link, a.tab-link").forEach(link => {
     const href = link.getAttribute("href");
     // Keep Analyze highlighted across the whole Analyzer flow
     const analyzeActive = href === "#analysis" && (
@@ -449,6 +453,7 @@ function handleHashRouting() {
     if (active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
+  $("tab-more")?.classList.toggle("active-link", !!document.querySelector(".nav-drawer-link.active-link:not(.nav-drawer-link--in-bar)"));
 
   // Scrolling is instant here: a smooth scroll down the long home page takes over a
   // second, stops when interrupted, and made Analyze look as if nothing had happened.

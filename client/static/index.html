@@ -322,7 +322,15 @@
   </nav>
 </header>
 
-<!-- Review-mode sandwich menu (left edge) -->
+<!-- Phones: menu bar at the bottom. "More" opens the sheet with the other pages. -->
+<nav id="tab-bar" class="tab-bar" aria-label="Main">
+  <a href="#home" class="tab-link"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg><span>Home</span></a>
+  <a href="#analysis" class="tab-link"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20"/></svg><span>Analyze</span></a>
+  <a href="#my-games" class="tab-link"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h6l2 2h8v11H4z"/></svg><span>My games</span></a>
+  <a href="#play" class="tab-link"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg><span>Play</span></a>
+  <button type="button" id="tab-more" class="tab-link" aria-controls="nav-drawer" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>More</span></button>
+</nav>
+<!-- Menu button during a review on larger screens; phones use the menu bar below -->
 <button type="button" id="nav-sandwich" class="nav-sandwich" aria-label="Open menu" aria-controls="nav-drawer" aria-expanded="false">
   <span class="nav-sandwich-bars" aria-hidden="true"></span>
 </button>
@@ -336,10 +344,10 @@
     <button type="button" id="nav-drawer-close" class="nav-drawer-close" aria-label="Close menu">×</button>
   </div>
   <nav class="nav-drawer-links" aria-label="Main">
-    <a href="#home" class="nav-drawer-link">Home</a>
-    <a href="#play" class="nav-drawer-link">Play Lobby</a>
-    <a href="#analysis" class="nav-drawer-link">Analyze</a>
-    <a href="#my-games" class="nav-drawer-link">My Games</a>
+    <a href="#home" class="nav-drawer-link nav-drawer-link--in-bar">Home</a>
+    <a href="#play" class="nav-drawer-link nav-drawer-link--in-bar">Play Lobby</a>
+    <a href="#analysis" class="nav-drawer-link nav-drawer-link--in-bar">Analyze</a>
+    <a href="#my-games" class="nav-drawer-link nav-drawer-link--in-bar">My Games</a>
     <a href="#faq" class="nav-drawer-link">FAQ</a>
     <a href="#voice-commands" class="nav-drawer-link">Voice Guide</a>
     <a href="#about" class="nav-drawer-link">About</a>
@@ -841,7 +849,7 @@
 ═══════════════════════════════════════════ -->
 <div id="view-analysis" class="view hidden">
 
-  <!-- Top bar: back + opening. Phones show it during review (next to the menu button);
+  <!-- Top bar: back + opening. Phones show it during review;
        desktop hides it there because the sidebar header carries the same controls. -->
   <div class="analysis-topbar" id="analysis-topbar">
     <button type="button" class="back-btn" id="analysis-back">
