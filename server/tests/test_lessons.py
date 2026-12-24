@@ -261,3 +261,12 @@ def test_no_lesson_during_a_game(phone):
     p.call("game")
     p.say("casual")
     assert "finish this game first" in p.say("lesson") and row() is None
+
+
+def test_a_repeated_last_answer_is_not_an_error(lesson):
+    p = lesson(1, at=3)
+    address = p.action
+    assert "That was lesson 1" in p.say("64")
+    again = p._request(address, SpeechResult="64")
+    assert "went wrong" not in again and "lesson 2" in again
+    assert done() == 1

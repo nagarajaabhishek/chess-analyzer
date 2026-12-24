@@ -194,6 +194,7 @@ window.HomePage = (() => {
       if (row) review(Number(row.dataset.game));
     });
     show();
+    if (["#stats", "#voice-games"].includes(window.location.hash)) handleHashRouting(); // reloaded there
   }
 
   return { init, show, showPart, takeScroll, gamesLoaded };

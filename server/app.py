@@ -1433,7 +1433,7 @@ def send_challenge_invite_sms(opponent_phone: str, challenger_phone: str):
 
     opponent = db.session.get(User, opponent_phone)
     if opponent and opponent.sms_opt_out:
-        print(f"ℹ️  Challenge invite SMS suppressed — {opponent_phone[-4:]} opted out.")
+        print("ℹ️  Challenge invite SMS suppressed: the player opted out.")
         return
 
     # Stored keys already include the country code.
@@ -1489,7 +1489,7 @@ def send_postgame_sms(to_phone: str, game_id: str, result_speech: str, move_coun
     try:
         user = db.session.get(User, to_phone)
         if user and user.sms_opt_out:
-            print(f"ℹ️  Post-game SMS suppressed — {to_phone[-4:]} opted out.")
+            print("ℹ️  Post-game SMS suppressed: the player opted out.")
             return
         if user and user.elo:
             rating_line = f" Rating: {user.elo}."
@@ -2572,7 +2572,7 @@ def submit_feedback():
         return jsonify({"error": "Write a message first."}), 400
     if len(message) > 4000:
         return jsonify({"error": "That message is too long. Keep it under 4,000 characters."}), 400
-    if reply_email and (len(reply_email) > 200 or not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", reply_email)):
+    if reply_email and (len(reply_email) > 200 or not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>.]+(?:\.[^@\s,;<>.]+)+", reply_email)):
         return jsonify({"error": "That email address doesn't look right."}), 400
 
     now = time.time()
@@ -3512,8 +3512,10 @@ def voice_menu():
         wanted = "game"
     elif speech and not wanted:
         answer = speech_moves.yes_no(speech, extra_yes=("again", "another", "ok", "okay", "please", "continue"))
-        if answer is not None and after:
+        if answer is not None and (after or not answer):
             wanted = offered if answer else "none"
+        elif "play" in speech.lower().split():
+            wanted = "game"
         elif {"stop", "goodbye", "bye", "quit"} & set(speech.lower().strip(".!").split()):
             wanted = "none"
 
@@ -3717,8 +3719,9 @@ def voice_practice_answer():
         if elsewhere:
             return elsewhere
         if row.result or request.args.get("step", type=int) != row.step:  # a repeated request
-            again = _practice_task(row) if row.kind == "lesson" else "What is your move?"
-            return _practice_say(row, "" if row.result else again)
+            if row.result:
+                return _practice_say(row, "")
+            return _practice_say(row, _practice_task(row) if row.kind == "lesson" else "What is your move?")
         if not digits and not speech:
             request.turn_result = "silence"
             return _practice_say(row, "I didn't hear anything. Say your answer, or say repeat.")

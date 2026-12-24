@@ -486,6 +486,7 @@ function handleHashRouting() {
     redirectRoute("home"); // phones have one list of games, on Home
   } else if (hash === "#stats" || hash === "#voice-games") {
     // Phones only: two parts of the games page without its list
+    if (!window.HomePage) return; // page just opened: js/home.js comes back here when it has loaded
     if (window.innerWidth > 900 || !window.HomePage?.showPart(hash)) redirectRoute("games");
     else window.scrollTo(0, 0);
   } else if (hash === "#games") {
