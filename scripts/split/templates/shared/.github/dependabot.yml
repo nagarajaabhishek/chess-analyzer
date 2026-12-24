@@ -1,0 +1,23 @@
+version: 2
+updates:
+  # New website versions: each pull request moves web/ and builds the app with it.
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: daily
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # Keep Capacitor on the same version in the iPhone and Android repositories.
+      # These also need `npm run sync` and a commit; the checks fail until then.
+      capacitor:
+        patterns: ["@capacitor/*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
