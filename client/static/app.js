@@ -484,6 +484,8 @@ function handleHashRouting() {
     if (window.innerWidth > 900) $("username-input")?.focus({ preventScroll: true });
   } else if (hash === "#games" && window.innerWidth <= 900) {
     redirectRoute("home"); // phones have one list of games, on Home
+  } else if (hash === "#voice-games" && window.IS_APP) {
+    redirectRoute("play"); // needs a sign-in, which the apps can't do
   } else if (hash === "#stats" || hash === "#voice-games") {
     // Phones only: two parts of the games page without its list
     if (!window.HomePage) return; // page just opened: js/home.js comes back here when it has loaded
@@ -1047,7 +1049,7 @@ async function startAnalysis(game, opts = {}) {
   setLoadingProgress(0, 0);
   $("loading-progress").textContent = "Starting…";
   const depthNote = { quick: "quick pass", deep: "deep pass" }[state.analysisMode] || "";
-  setAnalysisLoadingMeta(["Stockfish 19", depthNote, "runs in your browser"].filter(Boolean).join(" · "));
+  setAnalysisLoadingMeta(["Stockfish 19", depthNote, window.IS_APP ? "runs on this device" : "runs in your browser"].filter(Boolean).join(" · "));
   const cancelBtn = $("btn-cancel-analysis");
   if (cancelBtn) cancelBtn.classList.remove("hidden");
 
@@ -1205,7 +1207,7 @@ function renderAnalysis(result) {
     if (bannerText) {
       bannerText.textContent = hasVars
         ? "Cached review (includes your variations)."
-        : "Cached review from this browser.";
+        : "Saved review from this device.";
     }
   }
 
@@ -1368,9 +1370,9 @@ function getBoardSize() {
   if (isMobile) {
     const widthFit = Math.max(240, Math.min(Math.floor(layoutInner - evalBar), 480));
 
-    // Short phones / landscape: keep the whole board and two rows of moves clear of the
+    // Short phones / landscape: keep the whole board, the coach and a row of moves clear of the
     // docked buttons — but never below 236px, where the page scrolls instead.
-    const UNDER_BOARD = 164; // player, best line, two rows of moves
+    const UNDER_BOARD = 194; // player, best line, two lines of coach, one row of moves
     const actionBar = document.getElementById("mobile-action-bar");
     if (!boardRow || !actionBar || !actionBar.offsetHeight) return widthFit;
     const aboveBoard = boardRow.getBoundingClientRect().top + window.scrollY; // top bar + player
@@ -1433,8 +1435,8 @@ function resizeAnalysisBoard() {
   refreshBoardMarks();
 }
 
-/** Phones: the move list takes all the room between the best line and the docked
-    buttons, leaving two lines for the coach underneath. */
+/** Phones: the coach sits above the move list, so its explanation is never behind the
+    docked buttons. The list takes what is left, and shrinks when the coach says more. */
 function sizeMobileMoves() {
   const list = $("mobile-moves-list");
   const dock = $("mobile-action-bar");
@@ -1443,13 +1445,12 @@ function sizeMobileMoves() {
     list.style.height = "";
     return;
   }
-  const COACH_ROOM = 62;
   const scroller = $("view-analysis").scrollTop + window.scrollY;
   const top = list.getBoundingClientRect().top + scroller;
   const room = dock.getBoundingClientRect().top - top - 6;
-  // Short phones: the moves come first, the coach is a small scroll away
-  const height = room - COACH_ROOM >= 100 ? room - COACH_ROOM : room;
-  list.style.height = `${Math.round(Math.max(76, Math.min(height, 260)))}px`;
+  const height = `${Math.round(Math.max(40, Math.min(room, 260)))}px`; // 40: one row
+  if (list.style.height === height) return;
+  list.style.height = height;
   markActiveMove(); // keep the current move in view at the new height
 }
 
@@ -2150,6 +2151,7 @@ function setCoachContent({ hidden, badgeText, badgeBg, badgeColor, title, html, 
       else t.body.textContent = text || "";
     }
   }
+  sizeMobileMoves(); // the text may now need more or fewer lines
 }
 
 function updateCoachBubble() {

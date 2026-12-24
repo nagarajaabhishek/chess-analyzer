@@ -28,7 +28,7 @@ The menu has no FAQ link; the footer and the questions section link to it. The P
 ## Rules for the copy
 
 - Comparisons: use only facts from the other product's own pages, show the date and sources, and say what they do better. Free, unlimited, on-device review is not unique to ChessNow; Chessigma offers it too. Update the home table and `pages/compare.html` together.
-- Main message: local, private and free. Tie it to analysis and saved games. Never write that nothing leaves the device: Chess.com import, voice, fonts and images do use the internet.
+- Main message: local, private and free. Tie it to analysis and saved games. Never write that nothing leaves the device: Chess.com import and voice do use the internet.
 - Say only what was tried in the app or read in the code.
 - Say plainly that recorded games live in this browser only, and that clearing site data deletes them.
 - No App Store badge, user counts, ratings or testimonials.
