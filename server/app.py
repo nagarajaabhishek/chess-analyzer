@@ -2577,6 +2577,14 @@ def _email_pending_feedback():
             db.session.commit()
 
 
+def _looks_like_email(text):
+    """One address: a name, one @, and a domain with a dot in it."""
+    name, _, domain = text.partition("@")
+    parts = domain.split(".")
+    return (len(text) <= 200 and "@" not in domain and len(parts) > 1 and all([name, *parts])
+            and not re.search(r"[\s,;<>]", text))
+
+
 @app.route("/api/feedback", methods=["POST"])
 def submit_feedback():
     data = request.get_json(silent=True)
@@ -2589,7 +2597,7 @@ def submit_feedback():
         return jsonify({"error": "Write a message first."}), 400
     if len(message) > 4000:
         return jsonify({"error": "That message is too long. Keep it under 4,000 characters."}), 400
-    if reply_email and (len(reply_email) > 200 or not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>.]+(?:\.[^@\s,;<>.]+)+", reply_email)):
+    if reply_email and not _looks_like_email(reply_email):
         return jsonify({"error": "That email address doesn't look right."}), 400
 
     now = time.time()
