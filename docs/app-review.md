@@ -6,7 +6,7 @@ Reviewed 2026-12-24. Review only: no app code was changed.
 
 **The chess part is good enough for a real app. Everything around it is still a website.** Recording a game, analyzing it offline and stepping through mistakes work well on both phones.
 
-- **Fewer screens, not more.** Today there are 13 screens and 8 sheets or overlays. Five screens should go or be merged. One screen is missing: Settings.
+- **Fewer screens, not more.** Today there are 15 screens and 7 sheets or overlays. Six screens should go or be merged: Analyze, Compare, voice games, FAQ, Voice Guide and Accessibility. The main missing one is Settings.
 - **One tab too many.** Analyze is mostly a copy of Home. Use four tabs: **Home, My games, Play, Settings**.
 - **The Play tab doesn't work in either app.** The code removes its "Call Thara" button, and signing in and challenging a friend can't reach any server. Only the phone number works.
 - **"Local and private" is not quite true.** Every start loads a font from Google and a photo from Unsplash. Opening a review loads board pictures from Chess.com.
