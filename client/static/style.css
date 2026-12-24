@@ -4947,6 +4947,23 @@ input[type="date"].club-input::-webkit-date-and-time-value { text-align: left; }
 .my-game-open span { font-size: 13px; color: var(--text-2); }
 .my-game .btn-small { min-height: 40px; }
 
+.drive-backup {
+  margin-top: 24px;
+  padding: 14px 16px;
+  background: var(--card);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius);
+}
+.drive-backup h3 { font-size: 16px; }
+.drive-backup a { color: var(--accent); }
+.drive-backup .club-note:last-child { margin-bottom: 0; }
+.drive-backup .club-note:last-child:empty { margin: 0; }
+.drive-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.drive-actions .btn-small { min-height: 40px; }
+.drive-plan ul { margin: 8px 0; padding-left: 20px; font-size: 14px; }
+.drive-plan label { display: flex; gap: 8px; align-items: center; min-height: 44px; font-size: 14px; }
+.drive-plan input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+
 .rec-form label { display: block; margin-bottom: 14px; font-size: 13px; color: var(--text-2); }
 .rec-form .club-input { margin-top: 4px; }
 .rec-form-actions { display: flex; gap: 10px; }

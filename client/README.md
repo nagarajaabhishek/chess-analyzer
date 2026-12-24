@@ -82,6 +82,14 @@ Analysis results are cached under `localStorage` keys prefixed `review_v3_` (bum
 
 ---
 
+## Google Drive backup (optional)
+
+My games can back up recorded games to the player's own Google Drive and restore them on another device. It is hidden until the client IDs are filled in at the top of `static/js/drive-backup.js`. Setup steps, rules and open questions: [docs/designs/google-drive-backup.md](../docs/designs/google-drive-backup.md).
+
+Tests, with Drive faked: `npm test`
+
+---
+
 ## Project layout
 
 ```text
