@@ -134,7 +134,8 @@ for b in $(git branch --format='%(refname:short)' --no-merged main); do git diff
 ```
 
 - [ ] No session is working on the apps.
-- [ ] The user says go, and approves the new repositories' names, owner, and whether they are public. Suggested: `chessnow-ios` and `chessnow-android`, public like the current one.
+- [x] Names and visibility: `chessnow-ios` and `chessnow-android`, both public (confirmed by the user, 2026-12-24).
+- [ ] The user says go for pushing and for creating the repositories.
 
 Useful but not required first: splitting `app.js` (about 6,000 lines) by feature. It stays in the website repository, so it can happen before or after.
 
