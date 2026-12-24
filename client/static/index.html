@@ -381,6 +381,7 @@
     <a href="#my-games" class="nav-drawer-link">My Games</a>
     <a href="#voice-commands" class="nav-drawer-link">Voice Guide</a>
     <a href="#about" class="nav-drawer-link">About</a>
+    <button type="button" class="nav-drawer-link btn-feedback">Send feedback</button>
   </nav>
 </aside>
 
@@ -708,6 +709,7 @@
         <a href="/guides/voice-commands" class="footer-link">Voice Reference</a>
         <a href="#section-analysis" class="footer-link" id="footer-link-analysis">Analyzer</a>
         <a href="https://github.com/nagarajaabhishek/chess-analyzer" class="footer-link" target="_blank" rel="noopener">GitHub</a>
+        <button type="button" class="footer-link btn-feedback">Send feedback</button>
       </div>
     </div>
   </footer>
@@ -881,6 +883,7 @@
   <div class="club-page">
     <div class="club-head">
       <h2>My games</h2>
+      <button type="button" id="my-games-import" class="btn-ghost btn-small">Import</button>
       <button type="button" id="my-games-new" class="btn btn-primary btn-small">New game</button>
     </div>
     <label for="my-games-search" class="sr-only">Search games</label>
@@ -1330,10 +1333,37 @@
   <div class="sheet" role="dialog" aria-modal="true" aria-label="Export game">
     <h3>Export</h3>
     <button type="button" class="btn btn-primary" id="share-file">Save or share PGN</button>
+    <button type="button" class="btn-ghost" id="share-save">Save to My games</button>
     <button type="button" class="btn-ghost" id="share-copy-pgn">Copy PGN</button>
     <button type="button" class="btn-ghost" id="share-copy-fen">Copy position (FEN)</button>
     <p id="share-status" class="club-note" role="status"></p>
     <button type="button" class="btn-ghost" id="share-close">Close</button>
+  </div>
+</div>
+<div id="feedback-sheet" class="sheet-backdrop hidden">
+  <form id="feedback-form" class="sheet" role="dialog" aria-modal="true" aria-label="Send feedback">
+    <h3>Send feedback</h3>
+    <label for="feedback-message" class="sr-only">Your feedback</label>
+    <textarea id="feedback-message" class="club-input" rows="5" maxlength="4000" placeholder="What's working, broken or missing?"></textarea>
+    <label for="feedback-email" class="sr-only">Your email, if you want a reply</label>
+    <input type="email" id="feedback-email" class="club-input" maxlength="200" autocomplete="email" placeholder="Your email, if you want a reply"/>
+    <button type="submit" class="btn btn-primary" id="feedback-send">Send</button>
+    <p id="feedback-status" class="club-note" role="status"></p>
+    <p class="club-note">Only what you type here and the kind of device are sent. Your games stay on this device.</p>
+    <button type="button" class="btn-ghost" id="feedback-close">Close</button>
+  </form>
+</div>
+<div id="import-sheet" class="sheet-backdrop hidden">
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="Import games">
+    <h3>Import games</h3>
+    <button type="button" class="btn btn-primary" id="import-choose">Choose PGN files</button>
+    <input type="file" id="import-file" multiple hidden/>
+    <label for="import-text" class="sr-only">PGN text</label>
+    <textarea id="import-text" class="club-input" rows="4" placeholder="Or paste one or more games here"></textarea>
+    <button type="button" class="btn-ghost" id="import-paste">Import pasted games</button>
+    <p id="import-status" class="club-note" role="status"></p>
+    <p class="club-note">From Chess.com: open a game's review, tap Export, then Save to My games.</p>
+    <button type="button" class="btn-ghost" id="import-close">Close</button>
   </div>
 </div>
 <div id="promotion-picker" class="sheet-backdrop hidden">

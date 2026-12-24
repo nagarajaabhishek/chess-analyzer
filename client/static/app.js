@@ -583,7 +583,7 @@ async function loadGames(opts = {}) {
 
   try {
     // Always hit Chess.com from the browser for Analyzer (consistent offline-capable path)
-    const gamesList = await fetchGamesDirect(username, 20);
+    const [gamesList, ongoing] = await Promise.all([fetchGamesDirect(username, 20), fetchOngoingGames(username)]);
 
     if (!gamesList.length) {
       throw new Error("No recent games found for this user.");
@@ -591,6 +591,7 @@ async function loadGames(opts = {}) {
 
     state.username = username;
     state.games = gamesList;
+    state.ongoingGames = ongoing;
     state.gamesFetchedAt = Date.now();
 
     try {
@@ -678,6 +679,23 @@ function resetGamesAnalytics() {
   });
   const hint = $("kpi-accuracy-hint");
   if (hint) hint.textContent = "";
+}
+
+/** Daily games still being played. They link to Chess.com: engine help mid-game breaks its rules. */
+function ongoingGamesHtml() {
+  const games = state.ongoingGames || [];
+  if (!games.length) return "";
+  return `<h3 class="games-group">Daily games in progress</h3>
+    ${games.map(g => `
+    <a class="game-row game-row--ongoing" href="${escapeHtml(g.url)}" target="_blank" rel="noopener">
+      <span class="game-row-opp">
+        <span class="game-row-opp-name">📅 ${escapeHtml(g.opponent)}</span>
+        <span class="game-row-opp-meta">You're ${g.player_color}${g.moves ? ` · ${g.moves} moves` : ""}</span>
+      </span>
+      <span class="ongoing-turn">${g.my_turn ? "Your move" : "Their move"}</span>
+    </a>`).join("")}
+    <p class="club-note">These open on Chess.com. You can review them here once they finish.</p>
+    <h3 class="games-group">Finished games</h3>`;
 }
 
 function renderGames(games, username) {
@@ -841,7 +859,7 @@ function renderGames(games, username) {
   $("kpi-finish").textContent = finishBits.length ? finishBits.join(" · ") : "—";
 
   // ── Render Rows ─────────────────────────────────────
-  container.innerHTML = games.map((g, i) => {
+  container.innerHTML = ongoingGamesHtml() + games.map((g, i) => {
     const isWhite = g.player_color === "White";
     const opponent = isWhite ? g.black : g.white;
     const opponentRating = isWhite ? g.black_rating : g.white_rating;
@@ -882,7 +900,7 @@ function renderGames(games, username) {
     </div>`;
   }).join("");
 
-  container.querySelectorAll(".game-row").forEach(row => {
+  container.querySelectorAll(".game-row[data-idx]").forEach(row => {
     row.addEventListener("click", () => {
       const idx = parseInt(row.dataset.idx, 10);
       startAnalysis(state.games[idx]);
@@ -3969,11 +3987,12 @@ async function sharePgnFile(pgn, filename) {
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 
-let shareData = null; // { pgn, fen, filename }
+let shareData = null; // { pgn, fen, filename, reviewed: game not yet in My games }
 
 function openShareSheet(data) {
   shareData = data;
   $("share-status").textContent = "";
+  $("share-save").classList.toggle("hidden", !data.reviewed);
   $("share-sheet").classList.remove("hidden");
 }
 
@@ -3984,6 +4003,10 @@ function initSheets() {
   $("share-sheet").addEventListener("click", e => { if (e.target === e.currentTarget) close(); });
   $("share-copy-pgn").addEventListener("click", async () => say(await copyText(shareData.pgn) ? "PGN copied" : "Couldn't copy"));
   $("share-copy-fen").addEventListener("click", async () => say(await copyText(shareData.fen) ? "Position copied" : "Couldn't copy"));
+  $("share-save").addEventListener("click", () => ClubGames.saveReviewed(shareData.reviewed).then(say, err => {
+    console.error("Saving to My games failed", err);
+    say("Couldn't save the game. Export the PGN instead.");
+  }));
   $("share-file").addEventListener("click", () => sharePgnFile(shareData.pgn, shareData.filename).catch(err => {
     console.error("PGN export failed", err);
     say("Couldn't export the file. Copy the PGN instead.");
@@ -4039,6 +4062,70 @@ function shareReview() {
     pgn: `${tags.join("\n")}\n\n${lineToPgn(result.moves, result.root_variations)} ${outcome}\n`,
     fen: getActiveMoves()[state.moveIndex]?.fen || getLineRootFen(),
     filename: `${name}.pgn`,
+    reviewed: game?.pgn && !game.club_id ? game : null,
+  });
+}
+
+/** Send feedback to the ChessNow server, which emails it on. Throws with a message to show. */
+async function sendFeedback(data) {
+  const failed = "Couldn't send it. Your message is still here, so please try again later.";
+  const { CapacitorHttp } = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins : {};
+  let status, body;
+  try {
+    const headers = { "Content-Type": "application/json" };
+    if (CapacitorHttp) {
+      const res = await CapacitorHttp.post({
+        url: "https://chessnow.app/api/feedback", headers, data, connectTimeout: 15000, readTimeout: 15000,
+      });
+      status = res.status;
+      body = res.data;
+    } else {
+      const res = await fetch("/api/feedback", {
+        method: "POST", headers, body: JSON.stringify(data), signal: AbortSignal.timeout(15000),
+      });
+      status = res.status;
+      body = await res.json().catch(() => null);
+    }
+  } catch (err) {
+    console.error("Sending feedback failed", err);
+    throw new Error(failed);
+  }
+  // Any other reply (an error page, an older server) means it wasn't received
+  if (status !== 200 || body?.status !== "ok") {
+    throw new Error([400, 429].includes(status) && body?.error ? body.error : failed);
+  }
+}
+
+function initFeedback() {
+  const sheet = $("feedback-sheet");
+  const say = text => { $("feedback-status").textContent = text; };
+  const close = () => sheet.classList.add("hidden");
+  document.querySelectorAll(".btn-feedback").forEach(btn => btn.addEventListener("click", () => {
+    closeNavDrawer();
+    say("");
+    sheet.classList.remove("hidden");
+    if (window.innerWidth > 900) $("feedback-message").focus();
+  }));
+  $("feedback-close").addEventListener("click", close);
+  sheet.addEventListener("click", e => { if (e.target === e.currentTarget) close(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+  $("feedback-form").addEventListener("submit", async e => {
+    e.preventDefault();
+    const message = $("feedback-message").value.trim();
+    if (!message) { say("Write a message first."); return; }
+    const btn = $("feedback-send");
+    btn.disabled = true;
+    say("Sending…");
+    try {
+      const platform = window.Capacitor?.getPlatform?.() || "web";
+      await sendFeedback({ message, email: $("feedback-email").value.trim(), platform });
+      $("feedback-message").value = "";
+      say("Sent. Thank you!");
+    } catch (err) {
+      say(err.message);
+    } finally {
+      btn.disabled = false;
+    }
   });
 }
 
@@ -4091,7 +4178,16 @@ function initAnalyzerExtras() {
     $("cache-banner")?.classList.add("hidden");
   });
 
-  $("pgn-analyze-btn")?.addEventListener("click", () => {
+  // Pasted and uploaded games are kept in My games, then reviewed
+  const analysePgn = async text => {
+    const kept = await ClubGames.importAndReview(text).catch(err => {
+      console.error("Keeping the PGN in My games failed", err);
+      return false; // still worth reviewing
+    });
+    if (!kept) startAnalysis(gameFromPgn(text));
+  };
+
+  $("pgn-analyze-btn")?.addEventListener("click", async () => {
     showPgnError("");
     const text = ($("pgn-input")?.value || "").trim();
     if (!text) {
@@ -4099,9 +4195,7 @@ function initAnalyzerExtras() {
       return;
     }
     try {
-      const game = gameFromPgn(text);
-      state.games = state.games || [];
-      startAnalysis(game);
+      await analysePgn(text);
     } catch (err) {
       showPgnError(err.message || "Invalid PGN");
     }
@@ -4114,8 +4208,7 @@ function initAnalyzerExtras() {
     try {
       const text = await file.text();
       if ($("pgn-input")) $("pgn-input").value = text;
-      const game = gameFromPgn(text);
-      startAnalysis(game);
+      await analysePgn(text);
     } catch (err) {
       showPgnError(err.message || "Could not read that file.");
     } finally {
@@ -4147,6 +4240,7 @@ initVoiceCall();
 initLandingPageListeners();
 initAnalyzerExtras();
 initSheets();
+initFeedback();
 ClubGames.init();
 initNavDrawer();
 $("btn-mobile-show-best")?.classList.toggle("active", !!state.showBestArrow);
@@ -4282,6 +4376,33 @@ function accuracyForSide(accuracies, isWhite) {
   const raw = isWhite ? accuracies.white : accuracies.black;
   const n = typeof raw === "number" ? raw : parseFloat(raw);
   return Number.isFinite(n) ? n : null;
+}
+
+/** Chess.com keeps unfinished daily games out of its archives. Never blocks the main list. */
+async function fetchOngoingGames(username) {
+  const uname = username.toLowerCase().trim();
+  try {
+    const res = await chessComFetchWithRetry(`https://api.chess.com/pub/player/${encodeURIComponent(uname)}/games`);
+    if (!res.ok) return [];
+    const nameOf = url => decodeURIComponent(String(url || "").split("/").pop());
+    return ((await res.json()).games || [])
+      .filter(g => /^https:\/\/www\.chess\.com\//.test(g.url))
+      .map(g => {
+        const isWhite = nameOf(g.white).toLowerCase() === uname;
+        const tag = String(g.pgn || "").match(isWhite ? /\[Black "([^"]+)"\]/ : /\[White "([^"]+)"\]/);
+        return {
+          url: g.url,
+          opponent: tag?.[1] || nameOf(isWhite ? g.black : g.white),
+          player_color: isWhite ? "White" : "Black",
+          my_turn: g.turn === (isWhite ? "white" : "black"),
+          moves: countPgnFullMoves(g.pgn || ""),
+        };
+      })
+      .sort((a, b) => b.my_turn - a.my_turn);
+  } catch (err) {
+    console.warn("Could not load games in progress:", err);
+    return [];
+  }
 }
 
 async function fetchGamesDirect(username, count = 20) {

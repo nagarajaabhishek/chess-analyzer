@@ -38,7 +38,7 @@ sock = Sock(app)
 tasks = {}  # In-memory task store
 
 # ── Database Configuration ──
-from models import db, User, Game, CallLog, EventLog
+from models import db, User, Game, CallLog, EventLog, Feedback
 
 raw_db_url = os.environ.get("DATABASE_URL", "").strip()
 if raw_db_url:
@@ -2020,6 +2020,96 @@ def log_client_event():
     except Exception as e:
         db.session.rollback()
         return jsonify({"error": str(e)}), 500
+
+
+# ── Feedback form ──
+# Set both to have feedback emailed through Resend. Without them it is only stored.
+# The address stays here, never in the public client code.
+FEEDBACK_EMAIL = os.environ.get("FEEDBACK_EMAIL", "").strip()
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "").strip()
+if not (FEEDBACK_EMAIL and RESEND_API_KEY):
+    print("⚠️  FEEDBACK_EMAIL or RESEND_API_KEY not set — feedback is stored but not emailed.")
+
+FEEDBACK_PER_IP_HOURLY = 5
+FEEDBACK_DAILY_MAX = 200  # across everyone, so a flood can't fill the inbox or database
+_feedback_times = {}  # ip -> recent submission times
+_feedback_email_lock = threading.Lock()
+
+
+def _email_pending_feedback():
+    """Email stored feedback not sent yet, including any left over from earlier failures."""
+    if not (FEEDBACK_EMAIL and RESEND_API_KEY):
+        return
+    with _feedback_email_lock, app.app_context():
+        pending = db.session.execute(
+            select(Feedback).filter(Feedback.emailed.is_(False)).order_by(Feedback.created_at).limit(20)
+        ).scalars().all()
+        for item in pending:
+            mail = {
+                "from": "ChessNow feedback <onboarding@resend.dev>",
+                "to": [FEEDBACK_EMAIL],
+                "subject": f"ChessNow feedback ({item.platform})",
+                "text": f"{item.message}\n\nReply to: {item.reply_email or 'not given'}\n"
+                        f"Sent from: {item.platform}\nTime: {item.created_at:%Y-%m-%d %H:%M} UTC",
+            }
+            if item.reply_email:
+                mail["reply_to"] = item.reply_email
+            try:
+                resp = requests.post(
+                    "https://api.resend.com/emails",
+                    headers={"Authorization": f"Bearer {RESEND_API_KEY}", "Idempotency-Key": item.id},
+                    json=mail,
+                    timeout=10,
+                )
+            except requests.RequestException as exc:
+                print(f"⚠️  Feedback email failed: {type(exc).__name__}")
+                return
+            if not resp.ok:
+                print(f"⚠️  Feedback email refused with status {resp.status_code}")
+                return
+            item.emailed = True
+            db.session.commit()
+
+
+@app.route("/api/feedback", methods=["POST"])
+def submit_feedback():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Write a message first."}), 400
+    message = str(data.get("message") or "").strip()
+    reply_email = str(data.get("email") or "").strip()
+    platform = data.get("platform") if data.get("platform") in ("web", "ios", "android") else "web"
+    if not message:
+        return jsonify({"error": "Write a message first."}), 400
+    if len(message) > 4000:
+        return jsonify({"error": "That message is too long. Keep it under 4,000 characters."}), 400
+    if reply_email and (len(reply_email) > 200 or not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", reply_email)):
+        return jsonify({"error": "That email address doesn't look right."}), 400
+
+    now = time.time()
+    for ip in [ip for ip, times in _feedback_times.items() if now - times[-1] > 3600]:
+        _feedback_times.pop(ip, None)
+    ip = (request.headers.get("X-Forwarded-For") or request.remote_addr or "").split(",")[0].strip()
+    recent = [t for t in _feedback_times.get(ip, []) if now - t < 3600]
+    if len(recent) >= FEEDBACK_PER_IP_HOURLY:
+        return jsonify({"error": "You've sent a few already. Please try again in an hour."}), 429
+
+    try:
+        day_ago = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=1)
+        today = db.session.execute(select(func.count(Feedback.id)).filter(Feedback.created_at >= day_ago)).scalar()
+        if today >= FEEDBACK_DAILY_MAX:
+            return jsonify({"error": "Feedback is very busy today. Please try again tomorrow."}), 429
+        db.session.add(Feedback(id=str(uuid.uuid4()), message=message, reply_email=reply_email or None,
+                                platform=platform, emailed=False))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Storing feedback failed")
+        return jsonify({"error": "Something went wrong. Please try again."}), 500
+
+    _feedback_times[ip] = recent + [now]
+    threading.Thread(target=_email_pending_feedback, daemon=True).start()
+    return jsonify({"status": "ok"})
 
 
 @app.route("/api/admin/metrics", methods=["GET"])

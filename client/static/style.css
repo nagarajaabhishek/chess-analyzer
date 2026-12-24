@@ -131,7 +131,16 @@ body {
   justify-self: start;
 }
 .logo:hover { opacity: .8; }
-.logo-icon { font-size: 22px; }
+/* The logo, drawn over the ♟ text it replaces */
+.logo-icon,
+.hero-logo-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  background: url("/logo-mark.svg") center / contain no-repeat;
+  font-size: 0;
+}
 .logo-text {
   font-size: 17px;
   font-weight: 700;
@@ -2647,7 +2656,6 @@ button.engine-line-clickable:focus-visible {
     min-height: 52px;
     padding-left: 56px; /* clears the fixed menu button */
   }
-  .mobile-home-brand .logo-icon { color: var(--accent); }
   .mobile-home-brand .logo-text { font-size: 20px; }
 
   .home-continue {
@@ -4673,7 +4681,7 @@ input:focus-visible, button:focus-visible, a:focus-visible, [role="button"]:focu
   min-height: 52px;
   margin-bottom: 8px;
 }
-.club-head h2 { font-size: 22px; letter-spacing: -.3px; }
+.club-head h2 { margin-right: auto; font-size: 22px; letter-spacing: -.3px; }
 .club-input {
   width: 100%;
   min-height: 44px;
@@ -4854,6 +4862,24 @@ body.is-club-review .btn-analysis-off { display: inline-block; }
 .sheet h3 { font-size: 17px; }
 .sheet .btn { justify-content: center; }
 .sheet .club-note { min-height: 20px; margin: 0; }
+button.nav-drawer-link, button.footer-link {
+  background: none;
+  border: 0;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+button.footer-link { padding: 0; }
+.games-group { margin: 6px 0 2px; font-size: 15px; }
+.game-row.game-row--ongoing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: inherit;
+  text-decoration: none;
+}
+.game-row--ongoing > .ongoing-turn { display: block; font-size: 13px; color: var(--accent); white-space: nowrap; }
 .promotion-row { display: flex; gap: 8px; }
 .promotion-row button {
   flex: 1;
