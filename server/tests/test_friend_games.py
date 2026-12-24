@@ -430,14 +430,14 @@ def test_finished_board_left_open_is_settled_once(players, start, game, ratings)
 
 def test_web_call_and_play_again_lead_into_the_friend_game(client, players, start, game):
     gid = start("e4 e5")
-    for url, data in [("/api/voice", {"force_new": "1", "elo": "800"}), ("/api/voice/play_again", {"Digits": "1"})]:
+    for url, data in [("/api/voice", {"elo": "800"}), ("/api/voice/play_again", {"Digits": "1"})]:
         client.post(url, data={"From": CALLER, **data})
         assert game(gid).result == "*"
 
 
 def test_accept_on_the_website_joins_the_challenge(client, start, game):
     gid = start()
-    heard = client.post("/api/voice", data={"From": FRIEND, "force_new": "1"}).data
+    heard = client.post("/api/voice", data={"From": FRIEND}).data
     assert b"Player 1111 challenged you" in heard and game(gid).result == "*"
 
 

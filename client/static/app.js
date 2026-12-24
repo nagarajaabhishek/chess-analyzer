@@ -4236,7 +4236,7 @@ try {
   }
 } catch (_) {}
 initPhoneAuth();
-initVoiceCall();
+VoiceCall.init();
 initLandingPageListeners();
 initAnalyzerExtras();
 initSheets();
@@ -5266,9 +5266,7 @@ function initPhoneAuth() {
     homePlayBtn.addEventListener("click", () => {
       const activePhone = localStorage.getItem("userPhone");
       if (!activePhone) {
-        window.authRedirectView = "view-play";
-        resetAuthOverlay();
-        $("auth-overlay").classList.remove("hidden");
+        window.openSignIn("view-play");
       } else {
         enterPlayLobby();
       }
@@ -5301,6 +5299,13 @@ function initPhoneAuth() {
     const instruction = $("auth-instruction");
     if (instruction) instruction.textContent = "Enter your phone number to automatically save, sync, and review your games across web & voice.";
   }
+
+  /** Ask for a sign-in; `next` is what to open once it succeeds. */
+  window.openSignIn = next => {
+    window.authRedirectView = next;
+    resetAuthOverlay();
+    $("auth-overlay").classList.remove("hidden");
+  };
 
   // Auth Submit
   $("btn-submit-auth").addEventListener("click", async () => {
@@ -5356,6 +5361,9 @@ function initPhoneAuth() {
       } else if (window.authRedirectView === "voice-tab") {
         window.authRedirectView = null;
         loadUserSavedGames();
+      } else if (window.authRedirectView === "voice-call") {
+        window.authRedirectView = null;
+        VoiceCall.start();
       } else {
         loadUserSavedGames();
         loadPendingChallenges();
@@ -5391,9 +5399,7 @@ function initPhoneAuth() {
 
         const activePhone = localStorage.getItem("userPhone");
         if (!activePhone) {
-          window.authRedirectView = "voice-tab";
-          resetAuthOverlay();
-          $("auth-overlay").classList.remove("hidden");
+          window.openSignIn("voice-tab");
         } else {
           loadUserSavedGames();
         }
@@ -5479,7 +5485,7 @@ async function loadPendingChallenges() {
       item.querySelector('[data-action="accept"]').addEventListener("click", () => {
         // Accepting just means calling in as yourself — find_active_live_game resolves
         // the pending pvp game by phone automatically, no game_id needed on this path.
-        startVoiceCall();
+        VoiceCall.start();
       });
       item.querySelector('[data-action="decline"]').addEventListener("click", async () => {
         try {
@@ -5602,353 +5608,3 @@ function loadPgnGame(pgn, gameId = null) {
     alert("Error loading game: " + err.message);
   });
 }
-
-// ── Web Speech API microphone call flow ──
-let speechRecognition = null;
-let isCallMuted = false;
-let isCallActive = false;
-let currentCallPhone = "";
-let currentBotElo = "1500";
-let currentPersonality = "formal";
-
-// Tracks where the NEXT input should be sent and whether a menu (promotion/disambiguation)
-// is currently pending — a real Twilio call just waits on the <Gather> for this, but the
-// browser simulation has to orchestrate it manually since there's no live call underneath.
-let currentGatherAction = "/api/voice/process_move";
-let pendingChoiceActive = false;
-
-function applyTwimlState(xmlText) {
-  const parser = new DOMParser();
-  const xmlDoc = parser.parseFromString(xmlText, "application/xml");
-  const gatherNode = xmlDoc.querySelector("Gather");
-  currentGatherAction = gatherNode?.getAttribute("action") || "/api/voice/process_move";
-
-  const sayText = xmlDoc.querySelector("Say")?.textContent || "";
-  // The disambiguation prompt always starts with "Which <piece>?" (see process_voice_move);
-  // promotion prompts route to their own dedicated action — either signals a pending menu.
-  pendingChoiceActive = currentGatherAction.includes("process_promotion") || /^Which /i.test(sayText.trim());
-
-  const actionRow = $("call-action-buttons");
-  if (actionRow) {
-    actionRow.querySelectorAll("button").forEach(b => b.disabled = pendingChoiceActive);
-  }
-  return sayText;
-}
-
-function initVoiceCall() {
-  // btn-games-call lives on the games list page; the other two are on the analysis board.
-  const callButtons = ["btn-desktop-call", "btn-mobile-call", "btn-games-call"];
-  callButtons.forEach(id => {
-    const btn = $(id);
-    if (btn) {
-      btn.addEventListener("click", () => {
-        startVoiceCall();
-      });
-    }
-  });
-
-  const hangupBtn = $("btn-call-hangup");
-  if (hangupBtn) {
-    hangupBtn.addEventListener("click", () => {
-      endVoiceCall();
-    });
-  }
-
-  const muteBtn = $("btn-call-mute");
-  if (muteBtn) {
-    muteBtn.addEventListener("click", () => {
-      toggleCallMute();
-    });
-  }
-
-  // On-screen equivalents of the phone-keypad shortcuts, for callers with no keypad.
-  const resignBtn = $("btn-call-resign");
-  if (resignBtn) resignBtn.addEventListener("click", () => { if (!pendingChoiceActive) sendMoveToVoiceBackend("resign"); });
-  const drawBtn = $("btn-call-draw");
-  if (drawBtn) drawBtn.addEventListener("click", () => { if (!pendingChoiceActive) sendMoveToVoiceBackend("draw"); });
-  const takebackBtn = $("btn-call-takeback");
-  if (takebackBtn) takebackBtn.addEventListener("click", () => { if (!pendingChoiceActive) sendMoveToVoiceBackend("takeback"); });
-
-  // Text-input fallback for browsers/devices without SpeechRecognition (e.g. iOS/Safari).
-  const sendTextBtn = $("btn-call-text-send");
-  const textInput = $("call-text-input");
-  const submitTypedMove = () => {
-    const value = textInput.value.trim();
-    if (!value) return;
-    sendMoveToVoiceBackend(value);
-    textInput.value = "";
-  };
-  if (sendTextBtn) sendTextBtn.addEventListener("click", submitTypedMove);
-  if (textInput) textInput.addEventListener("keydown", e => { if (e.key === "Enter") submitTypedMove(); });
-}
-
-function startVoiceCall() {
-  if (isCallActive) return;
-  isCallActive = true;
-  isCallMuted = false;
-  currentGatherAction = "/api/voice/process_move";
-  pendingChoiceActive = false;
-
-  const overlay = $("voice-call-overlay");
-  overlay.classList.remove("hidden");
-  
-  const personalitySelect = $("personality-select");
-  currentPersonality = personalitySelect ? personalitySelect.value : "formal";
-  const botName = "Thara";
-  const avatar = "👩🏼‍💼";
-  
-  $("call-avatar").textContent = avatar;
-  $("call-status").textContent = `Calling ${botName}...`;
-  $("call-feedback").textContent = '"Ringing..."';
-
-  currentCallPhone = localStorage.getItem("userPhone") || "test_phone";
-
-  speakVoice("dialing bot, connecting", () => {
-    connectVoiceCall(botName, currentPersonality);
-  });
-}
-
-function connectVoiceCall(botName, personality) {
-  if (!isCallActive) return;
-  $("call-status").textContent = `Connected to ${botName}`;
-  $("call-feedback").textContent = '"Connecting to bot..."';
-
-  const formData = new URLSearchParams();
-  formData.append("From", currentCallPhone);
-  formData.append("force_new", "1");
-  formData.append("personality", personality);
-  const difficultySelect = $("difficulty-select");
-  if (difficultySelect && difficultySelect.value) {
-    formData.append("elo", difficultySelect.value);
-  }
-
-  fetch("/api/voice", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: formData.toString()
-  })
-  .then(res => res.text())
-  .then(xmlText => {
-    if (!isCallActive) return;
-    const sayText = applyTwimlState(xmlText) || `Connected to ${botName}`;
-    speakVoice(sayText, () => {
-      if (xmlText.includes("Hangup")) {
-        endVoiceCall();
-      } else {
-        startSpeechListener();
-      }
-    });
-  })
-  .catch(err => {
-    console.error("Error connecting to voice backend:", err);
-    speakVoice("Error connecting to voice bot.", () => {
-      endVoiceCall();
-    });
-  });
-}
-
-function startSpeechListener() {
-  if (!isCallActive || isCallMuted) return;
-
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRecognition) {
-    // Safari/WebKit (and therefore iOS, including the Capacitor app) has never implemented
-    // SpeechRecognition — fall back to typed input instead of leaving the user stuck.
-    $("call-feedback").textContent = '"Speech input isn\'t supported here — type your move below."';
-    const fallback = $("call-text-fallback");
-    if (fallback) {
-      fallback.classList.remove("hidden");
-      $("call-text-input")?.focus();
-    }
-    return;
-  }
-
-  if (speechRecognition) {
-    try { speechRecognition.stop(); } catch(e) {}
-  }
-
-  speechRecognition = new SpeechRecognition();
-  speechRecognition.continuous = false;
-  speechRecognition.interimResults = false;
-  speechRecognition.lang = "en-US";
-
-  speechRecognition.onstart = () => {
-    $("call-feedback").textContent = '"Listening for your move..."';
-  };
-
-  speechRecognition.onerror = (e) => {
-    console.log("Speech recognition error:", e);
-    if (isCallActive && !isCallMuted && e.error !== "no-speech") {
-      setTimeout(startSpeechListener, 1000);
-    }
-  };
-
-  speechRecognition.onresult = (event) => {
-    const transcript = event.results[0][0].transcript;
-    $("call-feedback").textContent = `You said: "${transcript}"`;
-    sendMoveToVoiceBackend(transcript);
-  };
-
-  try {
-    speechRecognition.start();
-  } catch(e) {
-    console.log("Failed to start speech recognition:", e);
-  }
-}
-
-async function sendMoveToVoiceBackend(speechResult) {
-  if (!isCallActive) return;
-  $("call-feedback").textContent = '"Processing move..."';
-
-  // Route to wherever the last response actually asked for (normal move entry, or a
-  // pending promotion/disambiguation menu) — a real phone call's <Gather> does this
-  // automatically; the browser simulation has to track it explicitly.
-  const targetAction = currentGatherAction;
-
-  try {
-    const formData = new URLSearchParams();
-    formData.append("From", currentCallPhone);
-    formData.append("SpeechResult", speechResult);
-    formData.append("elo", currentBotElo);
-
-    const res = await fetch(targetAction, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: formData.toString()
-    });
-
-    const xmlText = await res.text();
-    const sayText = applyTwimlState(xmlText) || "I made a move.";
-
-    speakVoice(sayText, () => {
-      if (xmlText.includes("Hangup")) {
-        endVoiceCall();
-      } else if (pendingChoiceActive) {
-        // A promotion/disambiguation menu is now open — go straight back to listening
-        // for the answer instead of asking the bot for its move, which would otherwise
-        // silently clobber the menu prompt.
-        startSpeechListener();
-      } else {
-        triggerStockfishVoiceResponse();
-      }
-    });
-
-  } catch(e) {
-    speakVoice("Error communicating with backend.", () => {
-      startSpeechListener();
-    });
-  }
-}
-
-async function triggerStockfishVoiceResponse() {
-  if (!isCallActive) return;
-
-  try {
-    const formData = new URLSearchParams();
-    formData.append("From", currentCallPhone);
-    formData.append("elo", currentBotElo);
-
-    const res = await fetch("/api/voice", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: formData.toString()
-    });
-    const xmlText = await res.text();
-    const sayText = applyTwimlState(xmlText);
-
-    if (sayText) {
-      speakVoice(sayText, () => {
-        if (xmlText.includes("Hangup")) {
-          endVoiceCall();
-        } else {
-          startSpeechListener();
-        }
-      });
-    } else {
-      startSpeechListener();
-    }
-
-  } catch(e) {
-    startSpeechListener();
-  }
-}
-
-function getSmoothFemaleVoice() {
-  const voices = window.speechSynthesis.getVoices();
-  const preferences = [
-    /Google US English/i,
-    /Microsoft Zira/i,
-    /Samantha/i,
-    /Karen/i,
-    /Moira/i,
-    /Tessa/i,
-    /Susan/i,
-    /female/i
-  ];
-  
-  for (const pref of preferences) {
-    const match = voices.find(v => pref.test(v.name) && v.lang.startsWith("en"));
-    if (match) return match;
-  }
-  return voices.find(v => v.lang.startsWith("en"));
-}
-
-function speakVoice(text, callback) {
-  if (!window.speechSynthesis) {
-    if (callback) callback();
-    return;
-  }
-
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = "en-US";
-  utterance.rate = 1.0;
-  
-  // Apply a smooth female voice if available
-  const femaleVoice = getSmoothFemaleVoice();
-  if (femaleVoice) {
-    utterance.voice = femaleVoice;
-  }
-  
-  utterance.onend = () => {
-    if (callback) callback();
-  };
-  utterance.onerror = () => {
-    if (callback) callback();
-  };
-  window.speechSynthesis.speak(utterance);
-}
-
-function toggleCallMute() {
-  isCallMuted = !isCallMuted;
-  const muteBtn = $("btn-call-mute");
-  if (muteBtn) {
-    muteBtn.classList.toggle("muted", isCallMuted);
-    muteBtn.textContent = isCallMuted ? "🔇" : "🎙️";
-  }
-  
-  if (isCallMuted) {
-    if (speechRecognition) {
-      try { speechRecognition.stop(); } catch(e) {}
-    }
-    $("call-feedback").textContent = '"Muted"';
-  } else {
-    startSpeechListener();
-  }
-}
-
-function endVoiceCall() {
-  isCallActive = false;
-  pendingChoiceActive = false;
-  currentGatherAction = "/api/voice/process_move";
-  if (speechRecognition) {
-    try { speechRecognition.stop(); } catch(e) {}
-  }
-  if (window.speechSynthesis) {
-    window.speechSynthesis.cancel();
-  }
-  $("voice-call-overlay").classList.add("hidden");
-  $("call-text-fallback")?.classList.add("hidden");
-  loadUserSavedGames();
-}
-

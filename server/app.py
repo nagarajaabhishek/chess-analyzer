@@ -1263,6 +1263,28 @@ def twilio_webhook(view_func):
     return wrapper
 
 
+def voice_caller(view_func):
+    """Let in Twilio, or someone signed in on the website, and settle who is calling.
+
+    Sets request.caller_phone and request.call_sid. Views must use those and never the
+    form's From or CallSid: a web page can put any number there.
+    """
+    @wraps(view_func)
+    def wrapper(*args, **kwargs):
+        header = request.headers.get("Authorization", "")
+        request.is_web_call = header.startswith("Bearer ")
+        if request.is_web_call:
+            phone_clean = get_phone_for_token(header[len("Bearer "):].strip())
+            if not phone_clean:
+                return jsonify({"error": "Please sign in again."}), 401
+            request.caller_phone, request.call_sid = phone_clean, ""
+            return view_func(*args, **kwargs)
+        request.caller_phone = canonical(request.values.get("From", "")) or "test_phone"
+        request.call_sid = request.values.get("CallSid", "")
+        return twilio_webhook(view_func)(*args, **kwargs)
+    return wrapper
+
+
 # ── Media-stream connection tokens ──
 # The <Stream> URL we hand Twilio in TwiML is fetched directly over a WebSocket, which
 # Twilio does not sign the way it signs regular webhooks. Without this, anyone who
@@ -2095,7 +2117,7 @@ def _friend_prompt(game, phone_clean, news=""):
 
     if my_turn:
         question = _pending_prompt(game, board, phone_clean)
-        if question:  # asked alone: the web client recognises it by its first words
+        if question:
             return _friend_say(game, board, phone_clean, news) if news else make_twiml_response(question)
 
     offer = _offer_from_friend(game, phone_clean)
@@ -2292,7 +2314,7 @@ def _touch_call_log(phone_clean, game_id=None):
     duration can be estimated even if the status callback never fires. Must be
     called inside an app context. No-op for requests without a CallSid (web UI).
     """
-    call_sid = request.values.get("CallSid", "")
+    call_sid = request.call_sid
     if not call_sid:
         return
     now = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -2313,7 +2335,7 @@ def _touch_call_log(phone_clean, game_id=None):
 def _bump_call_stats(moves=0, retries=0, confirms=0):
     """Increment ASR/activation counters on the current call's CallLog.
     Safe no-op for requests without a CallSid (web UI / tests)."""
-    call_sid = request.values.get("CallSid", "")
+    call_sid = request.call_sid
     if not call_sid:
         return
     try:
@@ -2651,10 +2673,9 @@ def admin_metrics():
 
 
 @app.route("/api/voice", methods=["GET", "POST"])
-@twilio_webhook
+@voice_caller
 def voice_call():
-    from_phone = request.values.get("From", "")
-    phone_clean = canonical(from_phone) or "test_phone"
+    phone_clean = request.caller_phone
 
     with app.app_context():
         _touch_call_log(phone_clean)
@@ -2669,11 +2690,6 @@ def voice_call():
 
         with _live_games():
             game = find_active_live_game(phone_clean)
-            if game and game.source == "voice_bot" and request.values.get("force_new"):
-                _abort_game(game)
-                db.session.commit()
-                game = find_active_live_game(phone_clean)
-
             news = _ended_friend_game_news(phone_clean)
             if game and game.source == "voice_pvp":
                 _touch_call_log(phone_clean, game_id=game.id)
@@ -2800,7 +2816,9 @@ def voice_call():
             else:
                 print("Stockfish backend not found")
 
-        if is_start_of_game:
+        if is_start_of_game and confirm_msg and not bot_played_san:
+            msg = f"{confirm_msg} What is your first move?"
+        elif is_start_of_game:
             if _games_played(phone_clean) <= 1:
                 if request.values.get("calibrated"):
                     # Thara already introduced herself in the calibration question
@@ -2822,8 +2840,6 @@ def voice_call():
                         msg = f"{greeting} You are playing Black against {opponent_name}. {bot_commentary} What is your first move?"
                     else:
                         bot_move_speech = _san_to_speech(bot_played_san)
-                        if board.is_check():
-                            bot_move_speech += ", check"
                         msg = f"{greeting} You are playing Black against {opponent_name}. I play {bot_move_speech}. What is your first move?"
                 else:
                     msg = f"{greeting} You are playing Black against {opponent_name}. What is your first move?"
@@ -2833,9 +2849,11 @@ def voice_call():
                     msg = bot_commentary
                 else:
                     bot_move_speech = _san_to_speech(bot_played_san)
-                    if board.is_check():
-                        bot_move_speech += ", check"
                     msg = f"I play {bot_move_speech}."
+            elif request.values.get("resume"):  # a new web call, or one that lost a reply
+                msg = f"This is your game against {game.black_player if user_color == 'white' else game.white_player}."
+                if board.move_stack:
+                    msg += f" My last move was {_last_move_to_speech(board)}."
             else:
                 msg = ""
 
@@ -2851,8 +2869,8 @@ def voice_call():
                     msg = "It is your turn. What is your move?"
 
         use_streaming = os.environ.get("TWILIO_USE_LOCAL_WHISPER", "false").lower() == "true"
-        if use_streaming:
-            call_sid = request.values.get("CallSid", "")
+        if use_streaming and not request.is_web_call:
+            call_sid = request.call_sid
             stream_token = _make_stream_token(call_sid)
             stream_url = (
                 BASE_URL.replace("https://", "wss://").replace("http://", "ws://")
@@ -2919,8 +2937,7 @@ def _pending_origins(moves):
 
 
 def _pending_prompt(game, board, phone_clean):
-    """TwiML for the open question, or None. The web client recognises menus by the
-    leading "Which " and by the process_promotion action, so keep both."""
+    """TwiML for the open question, or None."""
     kind, moves = _pending_moves(game, board, phone_clean)
     heard = _heard_query(game, board, phone_clean)
     if kind == "confirm":
@@ -3058,12 +3075,11 @@ def _answer_open_question(game, board, phone_clean, digits, speech):
 
 
 @app.route("/api/voice/calibrate", methods=["GET", "POST"])
-@twilio_webhook
+@voice_caller
 def voice_calibrate():
     """First-call strength calibration: seed Elo at 800/1200/1600 instead of a
     flat 1000. Only ever seeds before the first game — never clobbers a real rating."""
-    from_phone = request.values.get("From", "")
-    phone_clean = canonical(from_phone) or "test_phone"
+    phone_clean = request.caller_phone
 
     digits = request.values.get("Digits", "").strip()
     speech = request.values.get("SpeechResult", "").strip().lower()
@@ -3172,10 +3188,9 @@ def _answer_board_question(game, board, phone_clean, speech):
 
 
 @app.route("/api/voice/process_move", methods=["GET", "POST"])
-@twilio_webhook
+@voice_caller
 def process_voice_move():
-    from_phone = request.values.get("From", "")
-    phone_clean = canonical(from_phone) or "test_phone"
+    phone_clean = request.caller_phone
 
     digits = request.values.get("Digits", "").strip()
     digit_commands = {"1": "resign", "2": "draw", "3": "takeback"}
@@ -3230,6 +3245,10 @@ def process_voice_move():
             return _end_game_for_caller(game, board, result, "resignation", phone_clean,
                                         "You resigned. The game is over.", "You resigned.")
 
+        if board.turn != (chess.WHITE if _caller_color(game, phone_clean) == "white" else chess.BLACK):
+            # Their last move was saved but Thara has not answered yet, e.g. a lost reply.
+            return make_twiml_response("<Redirect>/api/voice</Redirect>")
+
         if command == "draw":
             return _offer_thara_a_draw(game, board, phone_clean)
 
@@ -3254,14 +3273,14 @@ def process_voice_move():
 
 @app.route("/api/voice/process_promotion", methods=["POST"])
 @app.route("/api/voice/confirm_move", methods=["POST"])
-@twilio_webhook
+@voice_caller
 def voice_answer_question():
     """Answers to "Which piece would you like?" and "I heard ..., yes or no?".
 
     The open question is stored on the game, so the shared handler settles it. If it
     is already gone, stop here: this key press must not be read as a command.
     """
-    phone_clean = canonical(request.values.get("From", "")) or "test_phone"
+    phone_clean = request.caller_phone
     with _live_games():
         game = find_active_live_game(phone_clean)
         open_question = game and _pending_moves(game, _board_from_pgn(game.pgn), phone_clean)[0]
@@ -3273,10 +3292,9 @@ def voice_answer_question():
 
 
 @app.route("/api/voice/play_again", methods=["POST"])
-@twilio_webhook
+@voice_caller
 def voice_play_again():
-    from_phone = request.form.get("From", "")
-    phone_clean = canonical(from_phone) or "test_phone"
+    phone_clean = request.caller_phone
 
     digits = request.form.get("Digits", "").strip()
     speech = request.form.get("SpeechResult", "").strip().lower()

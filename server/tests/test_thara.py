@@ -129,7 +129,7 @@ def test_without_an_engine_she_plays_on(phone, seed, game, monkeypatch, broken):
 def test_instant_draws_earn_nothing(client, seed):
     seed("e4 e5")
     for _ in range(10):
-        client.post("/api/voice", data={"From": CALLER, "force_new": "1", "elo": "2000"})
+        client.post("/api/voice", data={"From": CALLER, "elo": "2000"})
         client.post("/api/voice/process_move", data={"From": CALLER, "SpeechResult": "offer a draw"})
     assert rating() == 1000
 
