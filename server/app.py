@@ -39,7 +39,7 @@ sock = Sock(app)
 tasks = {}  # In-memory task store
 
 # ── Database Configuration ──
-from models import db, AuthSession, User, Game, CallLog, EventLog, Feedback
+from models import db, AuthSession, User, Game, CallLog, CallTurn, EventLog, Feedback
 import speech_moves
 from phone_numbers import NANP_ONLY_MSG, canonical, canonical_nanp
 
@@ -564,7 +564,7 @@ def get_public_stats():
         voice_games = db.session.execute(
             db.select(func.count(Game.id)).filter(Game.source.in_(["voice_bot", "voice_pvp"]))
         ).scalar() or 0
-        calls = db.session.execute(db.select(func.count(CallLog.id))).scalar() or 0
+        calls = db.session.execute(db.select(func.count(CallLog.id)).where(PHONE_CALLS)).scalar() or 0
         return jsonify({"voice_games_total": voice_games, "calls_total": calls})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -1281,19 +1281,44 @@ def voice_caller(view_func):
     form's From or CallSid: a web page can put any number there.
     """
     @wraps(view_func)
+    def logged(*args, **kwargs):
+        started, request.turn_result = time.monotonic(), "other"
+        try:
+            return view_func(*args, **kwargs)
+        except Exception:
+            request.turn_result = "error"
+            raise
+        finally:
+            _log_turn(started)
+
+    @wraps(view_func)
     def wrapper(*args, **kwargs):
+        if hasattr(request, "caller_phone"):  # one voice view calling another
+            return view_func(*args, **kwargs)
         header = request.headers.get("Authorization", "")
         request.is_web_call = header.startswith("Bearer ")
         if request.is_web_call:
             phone_clean = get_phone_for_token(header[len("Bearer "):].strip())
             if not phone_clean:
                 return jsonify({"error": "Please sign in again."}), 401
-            request.caller_phone, request.call_sid = phone_clean, ""
-            return view_func(*args, **kwargs)
+            request.caller_phone, request.call_sid = phone_clean, _web_call_id(phone_clean)
+            response = app.make_response(logged(*args, **kwargs))
+            response.headers["X-Call-Id"] = request.call_sid
+            response.headers["Access-Control-Expose-Headers"] = "X-Call-Id"
+            return response
         request.caller_phone = canonical(request.values.get("From", "")) or "test_phone"
         request.call_sid = request.values.get("CallSid", "")
-        return twilio_webhook(view_func)(*args, **kwargs)
+        return twilio_webhook(logged)(*args, **kwargs)
     return wrapper
+
+
+def _web_call_id(phone_clean):
+    """The web call this request belongs to: the number we gave the page, if it is theirs."""
+    sent = request.values.get("CallId", "")
+    if sent and db.session.execute(select(CallLog.id).filter_by(
+            call_sid=sent, phone_number=phone_clean, call_type="web")).first():
+        return sent
+    return f"web_{uuid.uuid4()}"
 
 
 # ── Media-stream connection tokens ──
@@ -2256,6 +2281,8 @@ def _friend_reply(game, phone_clean, digits, speech):
         return say()  # the friend has just moved: tell the caller before doing anything
 
     command, certain = speech_moves.command(speech) if speech else (None, False)
+    if command:
+        request.turn_result = "command"
     if not (command and certain):
         answer = _answer_open_question(game, board, phone_clean, digits, speech)
         if answer:
@@ -2318,12 +2345,34 @@ def _friend_reply(game, phone_clean, digits, speech):
     return say(f"Sorry, {speech} is not a legal move.")
 
 
+CALL_TURN_DAYS = 90
+PHONE_CALLS = CallLog.call_type.is_distinct_from("web")  # older rows have no type
+
+
+def _log_turn(started):
+    """Record how this exchange went. A failure here must never break the call."""
+    if not request.call_sid or (_heard() and request.path == "/api/voice"):
+        return  # a friend game asking again after a silence, every few seconds
+    try:
+        confidence = request.values.get("Confidence", type=float)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        with app.app_context():  # its own session: the view may have failed half-way
+            db.session.execute(db.delete(CallTurn).where(CallTurn.created_at < now - timedelta(days=CALL_TURN_DAYS)))
+            db.session.add(CallTurn(
+                id=str(uuid.uuid4()), call_sid=request.call_sid, created_at=now,
+                step=request.path.rsplit("/", 1)[-1], result=request.turn_result,
+                confidence=confidence, server_ms=int((time.monotonic() - started) * 1000)))
+            db.session.commit()
+    except Exception as e:
+        print(f"⚠️  call-turn log failed: {type(e).__name__}")
+
+
 def _touch_call_log(phone_clean, game_id=None):
     """Upsert the CallLog row for the current Twilio webhook.
 
     First webhook of a call creates the row; every later webhook bumps ended_at so
     duration can be estimated even if the status callback never fires. Must be
-    called inside an app context. No-op for requests without a CallSid (web UI).
+    called inside an app context. No-op for requests without a CallSid (tests).
     """
     call_sid = request.call_sid
     if not call_sid:
@@ -2331,11 +2380,13 @@ def _touch_call_log(phone_clean, game_id=None):
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     log = db.session.execute(select(CallLog).filter_by(call_sid=call_sid)).scalars().first()
     if not log:
+        web = request.is_web_call
         prior_calls = db.session.execute(
-            select(func.count(CallLog.id)).filter_by(phone_number=phone_clean)
+            select(func.count(CallLog.id)).filter(CallLog.phone_number == phone_clean, PHONE_CALLS)
         ).scalar() or 0
         log = CallLog(id=str(uuid.uuid4()), call_sid=call_sid, phone_number=phone_clean,
-                      started_at=now, call_type="inbound", first_call=(prior_calls == 0))
+                      started_at=now, call_type="web" if web else "inbound",
+                      first_call=not web and prior_calls == 0)
         db.session.add(log)
     log.ended_at = now
     if game_id and not log.game_id:
@@ -2345,7 +2396,8 @@ def _touch_call_log(phone_clean, game_id=None):
 
 def _bump_call_stats(moves=0, retries=0, confirms=0):
     """Increment ASR/activation counters on the current call's CallLog.
-    Safe no-op for requests without a CallSid (web UI / tests)."""
+    Safe no-op for requests without a CallSid (tests)."""
+    request.turn_result = "played" if moves else "confirm" if confirms else "misheard"
     call_sid = request.call_sid
     if not call_sid:
         return
@@ -2521,7 +2573,7 @@ def admin_metrics():
         now_time = datetime.now(timezone.utc).replace(tzinfo=None)
 
         def _get_metrics_for_period(start_time=None):
-            log_filter = []
+            log_filter = [PHONE_CALLS]
             game_filter = [Game.source.in_(["voice_bot", "voice_pvp"])]
             if start_time:
                 log_filter.append(CallLog.started_at >= start_time)
@@ -2586,13 +2638,13 @@ def admin_metrics():
 
             prior_week_callers = set(db.session.execute(
                 select(CallLog.phone_number)
-                .filter(CallLog.phone_number != None, CallLog.started_at >= w2_start, CallLog.started_at < w2_end)
+                .filter(CallLog.phone_number != None, PHONE_CALLS, CallLog.started_at >= w2_start, CallLog.started_at < w2_end)
                 .distinct()
             ).scalars().all())
 
             this_week_callers = set(db.session.execute(
                 select(CallLog.phone_number)
-                .filter(CallLog.phone_number != None, CallLog.started_at >= w1_start, CallLog.started_at < w1_end)
+                .filter(CallLog.phone_number != None, PHONE_CALLS, CallLog.started_at >= w1_start, CallLog.started_at < w1_end)
                 .distinct()
             ).scalars().all())
             d7_return_rate = round(len(prior_week_callers & this_week_callers) / len(prior_week_callers), 3) if prior_week_callers else None
@@ -2676,6 +2728,15 @@ def admin_metrics():
 
         all_time_metrics = _get_metrics_for_period(None)
         last_30_days_metrics = _get_metrics_for_period(now_time - timedelta(days=30))
+        month_ago = now_time - timedelta(days=30)
+        last_30_days_metrics["web_calls"] = db.session.execute(select(func.count(CallLog.id)).filter(
+            CallLog.call_type == "web", CallLog.started_at >= month_ago)).scalar()
+        last_30_days_metrics["turns"] = [
+            {"step": step, "result": result, "count": count, "avg_ms": round(ms)}
+            for step, result, count, ms in db.session.execute(
+                select(CallTurn.step, CallTurn.result, func.count(), func.avg(CallTurn.server_ms))
+                .filter(CallTurn.created_at >= month_ago)
+                .group_by(CallTurn.step, CallTurn.result).order_by(CallTurn.step, CallTurn.result))]
 
         return jsonify({
             **all_time_metrics,
@@ -3210,6 +3271,7 @@ def process_voice_move():
         speech = request.values.get("SpeechResult", "").strip()
         if not speech:
             _bump_call_stats(retries=1)
+            request.turn_result = "silence"
             again = f"?heard={request.args['heard']}" if _heard() else ""
             return make_twiml_response(f"<Say>I didn't hear anything. Let's try again.</Say><Redirect>/api/voice{again}</Redirect>")
 
@@ -3233,6 +3295,8 @@ def process_voice_move():
                 return _say_and_continue(answer)
 
         command, certain = speech_moves.command(speech) if speech else (None, False)
+        if command:
+            request.turn_result = "command"
 
         # An open question comes before keys and moves; only a plain command overrides it.
         if not (command and certain):

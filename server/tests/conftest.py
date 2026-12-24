@@ -27,7 +27,7 @@ import chess.engine
 import pytest
 
 import app as server
-from models import AuthSession, CallLog, EventLog, Game, User, db
+from models import AuthSession, CallLog, CallTurn, EventLog, Game, User, db
 
 server.CACHE_FILE = os.path.join(_TMP, "analysis_cache.json")
 
@@ -134,7 +134,7 @@ def isolated(monkeypatch):
     for store in (server.pending_otps, server.otp_rate_limits):
         store.clear()
     with server.app.app_context():
-        for model in (AuthSession, CallLog, EventLog, Game, User):
+        for model in (AuthSession, CallLog, CallTurn, EventLog, Game, User):
             db.session.execute(db.delete(model))
         db.session.commit()
         yield

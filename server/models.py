@@ -28,7 +28,7 @@ class AuthSession(db.Model):
         super().__init__(**kwargs)
 
 class CallLog(db.Model):
-    """One row per inbound Twilio call — the raw material for retention metrics
+    """One row per phone call, or per web call (call_type "web") — the raw material for retention metrics
     (repeat-caller rate, call duration, games per caller)."""
     __tablename__ = "call_logs"
     id = db.Column(db.String(36), primary_key=True)
@@ -39,7 +39,7 @@ class CallLog(db.Model):
     duration_seconds = db.Column(db.Integer, nullable=True)  # authoritative, from Twilio CallDuration
     game_id = db.Column(db.String(36), db.ForeignKey("games.id"), nullable=True)
     hangup_reason = db.Column(db.String(30), nullable=True)  # CallStatus at completion: completed|busy|failed|no-answer|canceled
-    call_type = db.Column(db.String(30), nullable=True)     # type of call e.g. inbound
+    call_type = db.Column(db.String(30), nullable=True)     # "inbound" (phone) | "web"
 
     # Activation & ASR-health instrumentation (product-expansion-v2 item 3)
     first_call = db.Column(db.Boolean, default=False)       # this phone's first-ever call
@@ -47,6 +47,22 @@ class CallLog(db.Model):
     speech_retries = db.Column(db.Integer, default=0)       # empty/unparseable/illegal inputs
     confirm_prompts = db.Column(db.Integer, default=0)      # low-confidence confirmation loops triggered
     first_move_at = db.Column(db.DateTime, nullable=True)   # when the first successful move landed
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
+
+class CallTurn(db.Model):
+    """One exchange in a call: where it was and how it went. Never what was said, the
+    move or the phone number. Deleted after 90 days."""
+    __tablename__ = "call_turns"
+    id = db.Column(db.String(36), primary_key=True)
+    call_sid = db.Column(db.String(64), nullable=False, index=True)  # call_logs.call_sid
+    created_at = db.Column(db.DateTime, nullable=False, index=True)
+    step = db.Column(db.String(30), nullable=False)    # last part of the address: voice, process_move, ...
+    result = db.Column(db.String(20), nullable=False)  # played | confirm | command | misheard | silence | error | other
+    confidence = db.Column(db.Float, nullable=True)    # of Twilio's speech recognition
+    server_ms = db.Column(db.Integer, nullable=False)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)

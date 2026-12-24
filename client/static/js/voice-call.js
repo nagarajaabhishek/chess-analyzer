@@ -58,6 +58,8 @@ window.VoiceCall = (() => {
       throw new Error("Unexpected address in a voice reply");
     }
     const body = new URLSearchParams(params);
+    if (call.id) body.set("CallId", call.id);
+    const c = call;
     if (target.pathname === VOICE_PATH) {
       if (call.elo) body.set("elo", call.elo);
       body.set("personality", call.personality);
@@ -73,6 +75,7 @@ window.VoiceCall = (() => {
     });
     if (res.status === 401) throw Object.assign(new Error("Signed out"), { signedOut: true });
     if (!res.ok) throw new Error(`Voice server answered ${res.status}`);
+    c.id = res.headers.get("X-Call-Id") || c.id; // joins the turns of one call in the log
     return parse(await res.text());
   }
 
@@ -295,7 +298,7 @@ window.VoiceCall = (() => {
     call = {
       elo: $("difficulty-select")?.value || "",
       personality: $("personality-select")?.value || "formal",
-      question: null, connected: false, muted: false, paused: false, noMicrophone: false,
+      id: "", question: null, connected: false, muted: false, paused: false, noMicrophone: false,
       failures: 0, silences: 0, micFailures: 0, lastSilence: "", recognition: null, timer: 0,
     };
     $("call-avatar").textContent = "👩🏼‍💼";

@@ -26,7 +26,17 @@ function parseXml(xml) {
   return { documentElement: root.children[0] };
 }
 
-const tick = (ms = 5) => new Promise(r => setTimeout(r, ms));
+const wait = ms => new Promise(r => setTimeout(r, ms));
+let activity = 0; // requests, sentences and microphone starts so far
+
+/** At least `ms`, and until the page has been quiet for a while, however slow the machine. */
+async function tick(ms = 5) {
+  await wait(ms);
+  for (let quiet = 0, seen = activity; quiet < 3; quiet++) {
+    await wait(12);
+    if (seen !== activity) { seen = activity; quiet = -1; }
+  }
+}
 
 function page(replies, { microphone = true, token = "t", autoSpeak = true } = {}) {
   const elements = {}, storage = { sessionToken: token, userPhone: "1" };
@@ -40,7 +50,7 @@ function page(replies, { microphone = true, token = "t", autoSpeak = true } = {}
   };
   const p = { said: [], sent: [], mics: [], signIns: [], storage, el: element, utterances: [] };
   class Recognition {
-    start() { p.mics.push(this); }
+    start() { activity++; p.mics.push(this); }
     abort() { this.onerror?.({ error: "aborted" }); this.onend?.(); }
     hears(t) { this.onresult({ results: [[{ transcript: t }]] }); this.onend(); }
     fails(e) { this.onerror({ error: e }); this.onend(); }
@@ -55,15 +65,16 @@ function page(replies, { microphone = true, token = "t", autoSpeak = true } = {}
     DOMParser: class { parseFromString(x) { return parseXml(x); } },
     SpeechSynthesisUtterance: class { constructor(t) { this.text = t; } },
     speechSynthesis: { getVoices: () => [], cancel() {}, speak(u) {
-      p.said.push(u.text); p.utterances.push(u); if (autoSpeak) setTimeout(() => u.onend(), 0);
+      activity++; p.said.push(u.text); p.utterances.push(u); if (autoSpeak) setTimeout(() => u.onend(), 0);
     } },
     $: element, loadUserSavedGames() {}, openSignIn: v => p.signIns.push(v),
     fetch: async (url, options) => {
+      activity++;
       p.sent.push({ url, form: Object.fromEntries(new URLSearchParams(options.body)), auth: options.headers.Authorization });
       const reply = replies.length > 1 ? replies.shift() : replies[0];
       if (reply === "offline") throw new TypeError("Failed to fetch");
-      if (typeof reply === "number") return { ok: false, status: reply, text: async () => "" };
-      return { ok: true, status: 200, text: async () => `<?xml version="1.0"?><Response>${reply}</Response>` };
+      if (typeof reply === "number") return { ok: false, status: reply, headers: new Headers(), text: async () => "" };
+      return { ok: true, status: 200, headers: new Headers({ "X-Call-Id": "web_1" }), text: async () => `<?xml version="1.0"?><Response>${reply}</Response>` };
     },
   });
   vm.runInContext("var window = globalThis;", context);
@@ -194,7 +205,7 @@ test("a lost reply asks where the game stands instead of listening at the old qu
   await p.start();
   p.mic().hears("e4");
   await tick(30);
-  assert.deepEqual({ ...p.sent.at(-1).form }, { resume: "1", personality: "formal" });
+  assert.deepEqual({ ...p.sent.at(-1).form }, { resume: "1", CallId: "web_1", personality: "formal" });
   assert.equal(p.said.at(-1), "I play e 5.");
 });
 
