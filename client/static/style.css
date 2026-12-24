@@ -2805,7 +2805,9 @@ button.engine-line-clickable:focus-visible {
   }
   #home-note { margin: 22px 0 10px; }
   .home-depth.mode-selector { display: flex; justify-content: space-between; margin: 14px 0 0; }
-  .home-depth .mode-btn { min-height: 40px; }
+  .home-depth .mode-btn { min-height: 40px; padding: 6px 10px; }
+  #section-analysis .analysis-card-wrap, #section-analysis .search-card { min-width: 0; max-width: 100%; }
+  #username-input { min-width: 0; width: 100%; }
   .play-voice-games { text-decoration: none; }
   /* Home has the list of games; this page keeps the statistics or the voice games */
   #view-games .games-header-actions, #view-games .games-tabs, #group-chesscom-games .games-list-container { display: none; }
