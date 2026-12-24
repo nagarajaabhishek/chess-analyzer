@@ -13,6 +13,12 @@
     <priority>0.8</priority>
   </url>
   <url>
+    <loc>https://chessnow.app/pages/compare.html</loc>
+    <lastmod>2026-12-23</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://chessnow.app/accessibility</loc>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
