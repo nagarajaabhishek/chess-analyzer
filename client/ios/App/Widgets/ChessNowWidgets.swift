@@ -4,6 +4,7 @@ import WidgetKit
 @main
 struct ChessNowWidgets: WidgetBundle {
     var body: some Widget {
+        ShortcutsWidget()
         RecordWidget()
         GamesWidget()
         ReviewWidget()
@@ -151,6 +152,68 @@ private struct PlayerLine: View {
             Text(value).fontWeight(.semibold).monospacedDigit().foregroundStyle(Color.gold)
                 .widgetAccentable().lineLimit(1).fixedSize()
         }
+    }
+}
+
+// MARK: - Three buttons
+
+/// Medium only: a small widget is one tap target.
+struct ShortcutsWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: WidgetKind.shortcuts, provider: Provider()) { _ in
+            ShortcutsView().chessNowStyle()
+        }
+        .configurationDisplayName("ChessNow buttons")
+        .description("Record a game, open My games, or analyze your latest Chess.com game.")
+        .supportedFamilies([.systemMedium])
+    }
+}
+
+private struct ShortcutsView: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Header(title: "ChessNow")
+            HStack(spacing: 8) {
+                ShortcutButton(title: "Record a game", icon: "square.and.pencil", link: .record, filled: true)
+                ShortcutButton(title: "My games", icon: "folder", link: .games)
+                ShortcutButton(title: "Analyze latest", icon: "magnifyingglass", link: .latest,
+                               spoken: "Analyze latest Chess.com game", detail: "Chess.com")
+            }
+        }
+    }
+}
+
+private struct ShortcutButton: View {
+    @Environment(\.widgetRenderingMode) private var mode
+    var title: String
+    var icon: String
+    var link: WidgetLink
+    var filled = false
+    var spoken: String?
+    var detail: String?
+
+    var body: some View {
+        let solid = filled && mode == .fullColor
+        Link(destination: link.url) {
+            VStack(spacing: 5) {
+                Image(systemName: icon).font(.title3.weight(.semibold))
+                    .foregroundStyle(solid ? Color.page : Color.gold).widgetAccentable()
+                Text(title).font(.caption.weight(.semibold)).multilineTextAlignment(.center).lineLimit(2)
+                if let detail {
+                    Text(detail).font(.caption2).opacity(0.75).lineLimit(1)
+                }
+            }
+            .minimumScaleFactor(0.75)
+            .foregroundStyle(solid ? Color.page : Color.cream)
+            .padding(6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(solid ? Color.gold : Color.cream.opacity(filled ? 0.24 : 0.12),
+                        in: RoundedRectangle(cornerRadius: 14))
+            .contentShape(Rectangle())
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken ?? title)
+        .accessibilityAddTraits(.isButton)
     }
 }
 

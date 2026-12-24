@@ -60,14 +60,15 @@ enum WidgetStore {
 }
 
 enum WidgetKind {
+    static let shortcuts = "Shortcuts"
     static let record = "RecordGame"
     static let games = "MyGames"
     static let review = "ChessComReview"
 }
 
-/// The only links the app accepts: chessnow://record, games, game/<id>, review and analysis.
+/// The only links the app accepts: chessnow://record, games, game/<id>, review, latest and analysis.
 enum WidgetLink: Equatable {
-    case record, games, review, analysis
+    case record, games, review, latest, analysis
     case game(id: String)
 
     static let scheme = "chessnow"
@@ -85,6 +86,7 @@ enum WidgetLink: Equatable {
         case .record: return "record"
         case .games: return "games"
         case .review: return "review"
+        case .latest: return "latest"
         case .analysis: return "analysis"
         case .game: return "game"
         }
@@ -99,6 +101,7 @@ enum WidgetLink: Equatable {
         case ("record", ""): self = .record
         case ("games", ""): self = .games
         case ("review", ""): self = .review
+        case ("latest", ""): self = .latest
         case ("analysis", ""): self = .analysis
         case ("game", let path):
             // A saved game's file name. The web side also checks that the game exists.

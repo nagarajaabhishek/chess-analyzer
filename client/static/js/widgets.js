@@ -149,6 +149,9 @@ window.Widgets = (() => {
   };
   const goHandled = hash => go(hash, handleHashRouting);
 
+  // A cancelled review keeps the engine for a moment, but it won't finish
+  const stillAnalysing = () => analysisInProgress && !analysisAbort.cancelled;
+
   /** Only one search can use the engine, so stop a running review first. */
   async function stopAnalysis() {
     if (!analysisInProgress) return;
@@ -160,7 +163,7 @@ window.Widgets = (() => {
   async function openReview() {
     const last = saved.review;
     if (!last) return void goHandled("analysis");
-    if (state.currentGame && getReviewGameId() === getReviewGameId(last.game) && (state.result || analysisInProgress)) {
+    if (state.currentGame && getReviewGameId() === getReviewGameId(last.game) && (state.result || stillAnalysing())) {
       return void goHandled("review");
     }
     await stopAnalysis();
@@ -169,8 +172,75 @@ window.Widgets = (() => {
     startAnalysis(last.game); // instant from the review cache
   }
 
+  const FETCH_LIMIT_MS = 20000;
+  let taps = 0; // a newer tap replaces one that is still loading
+
+  /** Said under the username box, where a failed load is shown too. */
+  function showLoading(text) {
+    let el = $("widget-loading");
+    if (!el) {
+      el = document.createElement("p");
+      el.id = "widget-loading";
+      el.className = "club-note";
+      el.setAttribute("role", "status");
+      $("home-error").before(el);
+    }
+    el.textContent = text;
+  }
+
+  /** The depth this game was already reviewed at, preferring the chosen one. */
+  function reviewedMode(url) {
+    return [state.analysisMode, "normal", "deep", "quick"].find(mode =>
+      localStorage.getItem(`${ReviewMath.REVIEW_CACHE_PREFIX}${url}_${mode}`));
+  }
+
+  /** Newest finished Chess.com game: its saved review, or a new one. */
+  async function openLatest(tap) {
+    goHandled("analysis");
+    showHomeError("");
+    const username = (localStorage.getItem(LAST_USERNAME_KEY) || "").trim();
+    if (!username) return void showLoading("Enter your Chess.com username, then load your games.");
+    $("username-input").value = username;
+    showLoading(`Getting the latest finished game for ${username}…`);
+
+    let list;
+    let timer;
+    try {
+      // Finished games only; games in progress must never be analysed
+      list = await Promise.race([
+        fetchGamesDirect(username),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timed out")), FETCH_LIMIT_MS); }),
+      ]);
+    } catch (err) {
+      console.warn("Loading the latest Chess.com game failed", err);
+      if (tap !== taps) return;
+      showLoading("");
+      showHomeError(/found/i.test(err.message)
+        ? `${err.message}: ${username}`
+        : "Couldn't reach Chess.com. Check your internet connection and try again.");
+      return;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (tap !== taps) return;
+    showLoading("");
+    if (window.location.hash !== "#analysis") return; // moved on while it loaded
+
+    // The list is ready behind the review's Back button
+    if (state.username !== username) state.ongoingGames = [];
+    state.username = username;
+    state.games = list;
+    state.gamesFetchedAt = Date.now();
+    gamesLoaded(username, list);
+    renderGames(list, username);
+
+    const game = list[0];
+    state.analysisMode = reviewedMode(game.url) || state.analysisMode;
+    startAnalysis(game);
+  }
+
   async function openGame(id) {
-    if (state.currentGame?.club_id === id && analysisInProgress) return void goHandled("review");
+    if (state.currentGame?.club_id === id && stillAnalysing()) return void goHandled("review");
     if (!(await ClubGames.store.ids()).includes(id)) return void goHandled("my-games"); // deleted meanwhile
     await stopAnalysis();
     await ClubGames.open(id);
@@ -178,9 +248,17 @@ window.Widgets = (() => {
   }
 
   async function openRoute({ route, id }) {
+    const tap = ++taps;
     try {
       closeSheets();
-      if (route === "game") await openGame(id);
+      if ($("widget-loading")) showLoading("");
+      if (route === "latest") {
+        if (stillAnalysing() && saved.latest && state.currentGame?.url === saved.latest.url) {
+          return void goHandled("review"); // already on it
+        }
+        await stopAnalysis();
+        if (tap === taps) await openLatest(tap);
+      } else if (route === "game") await openGame(id);
       else if (route === "review") await openReview();
       else {
         await stopAnalysis();
