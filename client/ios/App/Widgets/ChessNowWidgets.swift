@@ -18,6 +18,8 @@ private extension Color {
     static let cream = Color(red: 0xF0 / 255, green: 0xD9 / 255, blue: 0xB5 / 255)
     static let gold = Color(red: 0xD4 / 255, green: 0xA0 / 255, blue: 0x55 / 255)
     static let faded = cream.opacity(0.72)
+    static let pageTop = Color(red: 0x38 / 255, green: 0x27 / 255, blue: 0x17 / 255)
+    static let goldLight = Color(red: 0xEB / 255, green: 0xC2 / 255, blue: 0x82 / 255)
 }
 
 /// `data` is nil until the app has been opened once.
@@ -37,13 +39,47 @@ struct Provider: TimelineProvider {
     }
 }
 
+/// Warm wood with a chessboard fading in from the top right corner.
+private struct Backdrop: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [.pageTop, .page], startPoint: .topTrailing, endPoint: .bottomLeading)
+            Canvas { context, size in
+                let side = size.height / 5
+                for row in 0..<5 {
+                    for column in 0..<5 where (row + column).isMultiple(of: 2) {
+                        let square = CGRect(x: size.width - CGFloat(column + 1) * side, y: CGFloat(row) * side,
+                                            width: side, height: side)
+                        context.fill(Path(square), with: .color(.cream.opacity(0.09 - Double(row + column) * 0.012)))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A raised tile; the main one is gold. Tinted home screens get plain see-through tiles.
+private struct Tile: ViewModifier {
+    @Environment(\.widgetRenderingMode) private var mode
+    var gold = false
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let solid = gold && mode == .fullColor
+        content
+            .background(LinearGradient(colors: solid ? [.goldLight, .gold] : [.cream.opacity(gold ? 0.26 : 0.17), .cream.opacity(gold ? 0.2 : 0.09)],
+                                       startPoint: .top, endPoint: .bottom), in: shape)
+            .overlay(shape.strokeBorder(Color.cream.opacity(solid ? 0.5 : 0.16), lineWidth: 1))
+    }
+}
+
 /// The split pawn. Its two halves stay apart on tinted home screens too.
 private struct Pawn: View {
     var size: CGFloat
+    var ink = false // dark, on a gold tile
     var body: some View {
         ZStack {
-            Image("PawnLeft").resizable().foregroundStyle(Color.cream)
-            Image("PawnRight").resizable().foregroundStyle(Color.gold).widgetAccentable()
+            Image("PawnLeft").resizable().foregroundStyle(ink ? Color.page.opacity(0.55) : Color.cream)
+            Image("PawnRight").resizable().foregroundStyle(ink ? Color.page : Color.gold).widgetAccentable()
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
@@ -85,7 +121,7 @@ private struct EmptyMessage: View {
 
 private extension View {
     func chessNowStyle() -> some View {
-        containerBackground(Color.page, for: .widget)
+        containerBackground(for: .widget) { Backdrop() }
             .environment(\.colorScheme, .dark)
             .dynamicTypeSize(...DynamicTypeSize.xLarge) // the space is fixed
     }
@@ -160,8 +196,8 @@ private struct PlayerLine: View {
 /// Medium only: a small widget is one tap target.
 struct ShortcutsWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: WidgetKind.shortcuts, provider: Provider()) { _ in
-            ShortcutsView().chessNowStyle()
+        StaticConfiguration(kind: WidgetKind.shortcuts, provider: Provider()) { entry in
+            ShortcutsView(data: entry.data).chessNowStyle()
         }
         .configurationDisplayName("ChessNow buttons")
         .description("Record a game, open My games, or analyze your latest Chess.com game.")
@@ -170,49 +206,89 @@ struct ShortcutsWidget: Widget {
 }
 
 private struct ShortcutsView: View {
+    var data: WidgetData?
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Header(title: "ChessNow")
-            HStack(spacing: 8) {
-                ShortcutButton(title: "Record a game", icon: "square.and.pencil", link: .record, filled: true)
-                ShortcutButton(title: "My games", icon: "folder", link: .games)
-                ShortcutButton(title: "Analyze latest", icon: "magnifyingglass", link: .latest,
-                               spoken: "Analyze latest Chess.com game", detail: "Chess.com")
+        GeometryReader { space in
+            HStack(spacing: 10) {
+                RecordTile()
+                VStack(spacing: 10) {
+                    ShortcutRow(title: "My games", detail: saved, icon: "folder.fill", link: .games)
+                    ShortcutRow(title: "Analyze latest", detail: data?.newer.map { "vs \($0.opponent)" } ?? "Chess.com",
+                                icon: "magnifyingglass", link: .latest, spoken: "Analyze latest Chess.com game")
+                }
+                .frame(width: space.size.width * 0.54) // the longer words are here
             }
         }
     }
+
+    private var saved: String {
+        guard let total = data?.total, total > 0 else { return "Saved on this iPhone" }
+        return "\(total) saved"
+    }
 }
 
-private struct ShortcutButton: View {
+private struct RecordTile: View {
     @Environment(\.widgetRenderingMode) private var mode
-    var title: String
-    var icon: String
-    var link: WidgetLink
-    var filled = false
-    var spoken: String?
-    var detail: String?
 
     var body: some View {
-        let solid = filled && mode == .fullColor
-        Link(destination: link.url) {
-            VStack(spacing: 5) {
-                Image(systemName: icon).font(.title3.weight(.semibold))
-                    .foregroundStyle(solid ? Color.page : Color.gold).widgetAccentable()
-                Text(title).font(.caption.weight(.semibold)).multilineTextAlignment(.center).lineLimit(2)
-                if let detail {
-                    Text(detail).font(.caption2).opacity(0.75).lineLimit(1)
+        let ink = mode == .fullColor ? Color.page : Color.cream
+        Link(destination: WidgetLink.record.url) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .top) {
+                    Image(systemName: "plus").font(.title3.weight(.bold))
+                        .frame(width: 38, height: 38)
+                        .background(ink.opacity(0.14), in: Circle())
+                    Spacer(minLength: 0)
+                    Pawn(size: 42, ink: mode == .fullColor)
                 }
+                Spacer(minLength: 0)
+                Text("Record a game").font(.headline)
+                Text("Engine off").font(.caption).opacity(0.75)
             }
+            .lineLimit(1)
             .minimumScaleFactor(0.75)
-            .foregroundStyle(solid ? Color.page : Color.cream)
-            .padding(6)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(solid ? Color.gold : Color.cream.opacity(filled ? 0.24 : 0.12),
-                        in: RoundedRectangle(cornerRadius: 14))
+            .foregroundStyle(ink)
+            .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .modifier(Tile(gold: true))
             .contentShape(Rectangle())
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spoken ?? title)
+        .accessibilityLabel("Record a game, engine off")
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+private struct ShortcutRow: View {
+    var title: String
+    var detail: String
+    var icon: String
+    var link: WidgetLink
+    var spoken: String?
+
+    var body: some View {
+        Link(destination: link.url) {
+            HStack(spacing: 8) {
+                Image(systemName: icon).font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.goldLight).widgetAccentable()
+                    .frame(width: 28, height: 28)
+                    .background(Color.gold.opacity(0.2), in: Circle())
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.cream)
+                    Text(detail).font(.caption2).foregroundStyle(Color.faded)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .modifier(Tile())
+            .contentShape(Rectangle())
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([spoken ?? title, detail].joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
     }
 }
@@ -235,7 +311,7 @@ private struct RecordView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Pawn(size: 58)
+            Pawn(size: 64)
             Label("Record a game", systemImage: "plus")
                 .labelStyle(.titleAndIcon)
                 .font(.footnote.weight(.bold))
@@ -245,7 +321,8 @@ private struct RecordView: View {
                 .padding(.vertical, 8)
                 .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity)
-                .background(Color.gold.opacity(mode == .fullColor ? 1 : 0.25), in: Capsule())
+                .background(LinearGradient(colors: mode == .fullColor ? [.goldLight, .gold] : [.gold.opacity(0.25)],
+                                           startPoint: .top, endPoint: .bottom), in: Capsule())
             Text("Engine off").font(.caption2).foregroundStyle(Color.faded)
         }
         .accessibilityElement(children: .ignore)
@@ -322,7 +399,10 @@ private struct GamesView: View {
                         Spacer(minLength: 4)
                         Text(game.shownDate).font(.caption2).foregroundStyle(Color.faded).fixedSize()
                         Text(game.shownResult).font(.caption.weight(.semibold)).monospacedDigit()
-                            .foregroundStyle(Color.gold).widgetAccentable().fixedSize()
+                            .foregroundStyle(Color.goldLight).widgetAccentable().fixedSize()
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.gold.opacity(0.2), in: Capsule())
                     }
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -441,7 +521,8 @@ private struct ReviewView: View {
             }
         }
         .aspectRatio(1, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.cream.opacity(0.25), lineWidth: 1))
     }
 
     private func date(_ review: WidgetData.Review) -> String {

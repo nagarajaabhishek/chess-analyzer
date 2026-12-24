@@ -11,13 +11,15 @@
 window.HomePage = (() => {
   const KEY = "chessnow_home";
   const FRESH_MS = 2 * 60 * 1000; // coming back to Home sooner than this doesn't ask again
-  const SHOWN = 10;
+  const SHOWN = 10; // then "Show more" opens the rest
   const TIME = { daily: ["☀️", "Daily"], rapid: ["⏱️", "Rapid"], blitz: ["⚡", "Blitz"], bullet: ["🚀", "Bullet"] };
   const RESULT = { Win: ["＋", "Won"], Loss: ["－", "Lost"], Draw: ["＝", "Draw"] };
 
   let data = null;    // { username, ratings, ongoing, games, at }; ongoing is for the Games page
   let loading = "";   // the username being loaded
   let problem = "";
+  let expanded = false;
+  let scroll = 0;     // where the list was when a review opened
 
   const phone = () => window.innerWidth <= 900;
   const player = () => (localStorage.getItem(LAST_USERNAME_KEY) || "").trim();
@@ -30,6 +32,12 @@ window.HomePage = (() => {
     } catch (_) {
       return null;
     }
+  }
+
+  function save() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(data));
+    } catch (_) { /* out of space: it loads again next time */ }
   }
 
   async function fetchRatings(username) {
@@ -56,9 +64,7 @@ window.HomePage = (() => {
         [fetchGamesDirect(username), fetchOngoingGames(username), fetchRatings(username)]);
       if (loading !== username) return; // another player was chosen meanwhile
       data = { username, ratings, ongoing, games, at: Date.now() };
-      try {
-        localStorage.setItem(KEY, JSON.stringify(data));
-      } catch (_) { /* out of space: it loads again next time */ }
+      save();
       window.Widgets?.gamesLoaded(username, games);
     } catch (err) {
       if (loading !== username) return;
@@ -79,15 +85,46 @@ window.HomePage = (() => {
     renderGames(data.games, data.username);
   }
 
-  function openAll() {
-    shareWithGamesPage();
-    goToRoute("games");
+  /** A player was just loaded with the form: show those games here, then add the ratings. */
+  function gamesLoaded({ username, games, ongoing }) {
+    if (!phone()) return;
+    if (!same(data?.username, username)) expanded = false;
+    data = { username, games, ongoing, ratings: same(data?.username, username) ? data.ratings : [], at: Date.now() };
+    loading = problem = "";
+    save();
+    render();
+    fetchRatings(username).then(ratings => {
+      if (!ratings.length || !same(data.username, username)) return;
+      data.ratings = ratings;
+      save();
+      render();
+    });
+  }
+
+  /** The statistics or the voice games: the games page without its list. False when there is nothing to show. */
+  function showPart(hash) {
+    const voice = hash === "#voice-games";
+    data ||= saved();
+    if (!voice && !same(data?.username, player())) return false;
+    if (!voice) shareWithGamesPage();
+    showView("view-games");
+    document.querySelector(`.games-tab[data-gamestab="${voice ? "voice" : "chesscom"}"]`).click();
+    $("games-title").textContent = voice ? "Your voice games" : "Your stats";
+    $("games-sub").textContent = voice ? "" : `${data.username} · last ${data.games.length} games`;
+    return true;
+  }
+
+  function takeScroll() {
+    const y = scroll;
+    scroll = 0;
+    return y;
   }
 
   function review(index) {
     const game = data.games[index];
     if (!game) return;
     shareWithGamesPage();
+    scroll = window.scrollY;
     state.analysisMode = reviewedMode(game.url) || state.analysisMode;
     startAnalysis(game);
   }
@@ -124,7 +161,11 @@ window.HomePage = (() => {
     $("home-player").textContent = username;
     $("home-player").classList.toggle("hidden", !username);
     section("home-ratings", shown?.ratings || [], ratingHtml);
-    section("home-history", (shown?.games || []).slice(0, SHOWN), gameHtml);
+    $("home-ratings").classList.toggle("hidden", !shown); // it also leads to the statistics
+    section("home-history", (shown?.games || []).slice(0, expanded ? undefined : SHOWN), gameHtml);
+    $("home-more").classList.toggle("hidden", expanded || !(shown?.games.length > SHOWN));
+    $("home-refresh").disabled = !!loading;
+    $("home-refresh").textContent = loading ? "Refreshing…" : "Refresh";
     const note = problem ? `${problem}${shown ? " These are the games from last time." : ""}`
       : loading && !shown ? `Loading games for ${username}…` : "";
     $("home-note").textContent = note;
@@ -145,7 +186,8 @@ window.HomePage = (() => {
   }
 
   function init() {
-    $("home-all-games").addEventListener("click", openAll);
+    $("home-refresh").addEventListener("click", () => load(player()));
+    $("home-more").addEventListener("click", () => { expanded = true; render(); });
     $("home-retry").addEventListener("click", () => load(player()));
     $("home-history").addEventListener("click", e => {
       const row = e.target.closest("[data-game]");
@@ -154,7 +196,7 @@ window.HomePage = (() => {
     show();
   }
 
-  return { init, show };
+  return { init, show, showPart, takeScroll, gamesLoaded };
 })();
 
 HomePage.init();

@@ -924,7 +924,6 @@ body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
   grid-template-columns: repeat(3, 1fr);
   gap: 16px;
 }
-.btn-more-stats { display: none; } /* phones only */
 .games-analytics-row {
   max-width: 1300px;
   margin: 12px auto 0;
@@ -2587,6 +2586,7 @@ button.engine-line-clickable:focus-visible {
 }
 .mobile-home,
 .home-main-action,
+.home-depth.mode-selector,
 .home-pgn-toggle,
 .mobile-bottom-bar,
 .mobile-tools-row,
@@ -2711,7 +2711,10 @@ button.engine-line-clickable:focus-visible {
   }
   .home-section { margin-top: 22px; }
   .home-section h2 { display: flex; align-items: center; justify-content: space-between; min-height: 32px; font-size: 16px; }
-  .home-section h2 button {
+  .home-section h2 button, .home-section h2 a {
+    display: flex;
+    align-items: center;
+    text-decoration: none;
     min-height: 44px;
     margin: -6px 0;
     border: 0;
@@ -2789,7 +2792,24 @@ button.engine-line-clickable:focus-visible {
     text-align: center;
   }
   .home-game-review.is-done { background: var(--card-2); color: var(--accent); }
+  .home-more {
+    width: 100%;
+    min-height: 48px;
+    margin-top: 10px;
+    border: 1px solid var(--border-2);
+    border-radius: 12px;
+    background: var(--card);
+    color: var(--text);
+    font: 600 15px var(--font);
+    cursor: pointer;
+  }
   #home-note { margin: 22px 0 10px; }
+  .home-depth.mode-selector { display: flex; justify-content: space-between; margin: 14px 0 0; }
+  .home-depth .mode-btn { min-height: 40px; }
+  .play-voice-games { text-decoration: none; }
+  /* Home has the list of games; this page keeps the statistics or the voice games */
+  #view-games .games-header-actions, #view-games .games-tabs, #group-chesscom-games .games-list-container { display: none; }
+  .games-analytics-row { margin: 10px 0 24px; }
 
   /* The one big button, above the menu bar */
   .home-main-action {
@@ -2899,14 +2919,9 @@ button.engine-line-clickable:focus-visible {
   body.nav-drawer-open .nav-drawer { transform: none; }
   .nav-drawer-link--in-bar { display: none; }
   .nav-drawer-close { width: 44px; height: 44px; }
-  /* Refresh at the right of the title, depth on its own full row */
+  /* Title only: Home has the refresh, Analyze the depth */
   #view-games .page-header { position: relative; padding: 4px 16px 0; gap: 10px; }
-  #view-games .page-header > :first-child { min-height: 52px; padding: 0 96px 0 0; }
-  #view-games .games-header-actions { width: 100%; margin: 0; }
-  #btn-refresh-games { position: absolute; top: 6px; right: 16px; min-height: 40px; }
-  #view-games .mode-selector { width: 100%; justify-content: space-between; }
-  #view-games .mode-label { white-space: nowrap; }
-  #view-games .games-tabs { margin: 12px 16px; }
+  #view-games .page-header > :first-child { min-height: 52px; }
 
   /* ── Reclaim vertical header space on mobile ── */
   .header {
@@ -3324,10 +3339,6 @@ button.engine-line-clickable:focus-visible {
   }
 
   /* Mobile Dashboard & KPI layout */
-  .games-header-actions {
-    width: 100%;
-    justify-content: space-between;
-  }
   .games-kpi-row {
     grid-template-columns: 1.5fr 1fr 1fr;
     gap: 8px;
@@ -3336,22 +3347,6 @@ button.engine-line-clickable:focus-visible {
   }
   .games-kpi-row .kpi-card { padding: 10px; justify-content: space-between; }
   .games-kpi-row .kpi-value { font-size: 15px; }
-  /* The games are what people come for: extra stats open on request */
-  .btn-more-stats {
-    display: block;
-    width: calc(100% - 32px);
-    min-height: 40px;
-    margin: 8px 16px 0;
-    background: none;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    color: var(--text-2);
-    font-family: var(--font);
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .games-analytics-row:not(.expanded) { display: none; }
   .games-analytics-row {
     grid-template-columns: 1fr 1fr !important;
     gap: 10px !important;

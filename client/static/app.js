@@ -451,6 +451,8 @@ function handleHashRouting() {
     const active = analyzeActive ||
       href === hash ||
       (href === "#my-games" && hash === "#record") ||
+      (href === "#home" && hash === "#stats") ||
+      (href === "#play" && hash === "#voice-games") ||
       (href === "#home" && (hash === "" || (hash.startsWith("#section-") && hash !== "#section-analysis")));
     link.classList.toggle("active-link", active);
     if (active) link.setAttribute("aria-current", "page");
@@ -479,6 +481,12 @@ function handleHashRouting() {
     $("section-analysis")?.scrollIntoView();
     // Phones: focusing would throw the keyboard over the page
     if (window.innerWidth > 900) $("username-input")?.focus({ preventScroll: true });
+  } else if (hash === "#games" && window.innerWidth <= 900) {
+    redirectRoute("home"); // phones have one list of games, on Home
+  } else if (hash === "#stats" || hash === "#voice-games") {
+    // Phones only: two parts of the games page without its list
+    if (window.innerWidth > 900 || !window.HomePage?.showPart(hash)) redirectRoute("games");
+    else window.scrollTo(0, 0);
   } else if (hash === "#games") {
     if (state.games && state.games.length) {
       showView("view-games");
@@ -511,7 +519,7 @@ function handleHashRouting() {
     showView("view-home");
     const section = hash.startsWith("#section-") && document.getElementById(hash.slice(1));
     if (section) section.scrollIntoView();
-    else window.scrollTo(0, 0);
+    else window.scrollTo(0, window.HomePage?.takeScroll() || 0); // back from a review: the same place in the list
   }
 }
 
@@ -683,6 +691,7 @@ async function loadGames(opts = {}) {
     $("header-username").classList.remove("hidden");
 
     renderGames(gamesList, username);
+    window.HomePage?.gamesLoaded({ username, games: gamesList, ongoing });
     // Push #games so browser Back from a review can return here, unless the
     // visitor opened another page while the games were loading
     if (window.location.hash === startedOn) goToRoute("games");
@@ -3579,8 +3588,7 @@ document.addEventListener("click", e => {
 // Games
 document.querySelectorAll(".mode-btn").forEach(btn => {
   btn.addEventListener("click", () => {
-    document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
+    document.querySelectorAll(".mode-btn").forEach(b => b.classList.toggle("active", b.dataset.mode === btn.dataset.mode));
     state.analysisMode = btn.dataset.mode;
   });
 });
@@ -3594,7 +3602,8 @@ function leaveAnalysisToGames() {
     return;
   }
   // Prefer games list; fall back to Local Game Analyzer entry
-  window.location.hash = state.games?.length ? "games" : "analysis";
+  // Phones: always the list on Home
+  window.location.hash = state.games?.length || window.innerWidth <= 900 ? "games" : "analysis";
 }
 $("analysis-back").addEventListener("click", leaveAnalysisToGames);
 $("analysis-back-sidebar")?.addEventListener("click", leaveAnalysisToGames);
@@ -4228,11 +4237,6 @@ function initAnalyzerExtras() {
   $("btn-toggle-pgn")?.addEventListener("click", e => {
     const open = $("pgn-card").classList.toggle("open");
     e.currentTarget.setAttribute("aria-expanded", String(open));
-  });
-  $("btn-more-stats")?.addEventListener("click", e => {
-    const open = $("games-analytics-row").classList.toggle("expanded");
-    e.currentTarget.setAttribute("aria-expanded", String(open));
-    e.currentTarget.textContent = open ? "Fewer stats" : "More stats";
   });
 
   $("btn-cancel-analysis")?.addEventListener("click", () => {
