@@ -5145,16 +5145,6 @@ button.nav-drawer-link, button.footer-link {
   cursor: pointer;
 }
 button.footer-link { padding: 0; }
-.games-group { margin: 6px 0 2px; font-size: 15px; }
-.game-row.game-row--ongoing {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  color: inherit;
-  text-decoration: none;
-}
-.game-row--ongoing > .ongoing-turn { display: block; font-size: 13px; color: var(--accent); white-space: nowrap; }
 .promotion-row { display: flex; gap: 8px; }
 .promotion-row button {
   flex: 1;

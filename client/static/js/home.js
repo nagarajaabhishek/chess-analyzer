@@ -15,7 +15,7 @@ window.HomePage = (() => {
   const TIME = { daily: ["☀️", "Daily"], rapid: ["⏱️", "Rapid"], blitz: ["⚡", "Blitz"], bullet: ["🚀", "Bullet"] };
   const RESULT = { Win: ["＋", "Won"], Loss: ["－", "Lost"], Draw: ["＝", "Draw"] };
 
-  let data = null;    // { username, ratings, ongoing, games, at }; ongoing is for the Games page
+  let data = null;    // { username, ratings, games, at }
   let loading = "";   // the username being loaded
   let problem = "";
   let news = "";      // a new game, or that Chess.com may not have published one yet (js/new-games.js)
@@ -29,7 +29,7 @@ window.HomePage = (() => {
   function saved() {
     try {
       const stored = JSON.parse(localStorage.getItem(KEY) || "null");
-      return Array.isArray(stored?.games) && Array.isArray(stored.ongoing) && Array.isArray(stored.ratings) ? stored : null;
+      return Array.isArray(stored?.games) && Array.isArray(stored.ratings) ? stored : null;
     } catch (_) {
       return null;
     }
@@ -62,11 +62,10 @@ window.HomePage = (() => {
     news = "";
     render();
     try {
-      const [games, ongoing, ratings] = await Promise.all(
-        [fetchGamesDirect(username), fetchOngoingGames(username), fetchRatings(username)]);
+      const [games, ratings] = await Promise.all([fetchGamesDirect(username), fetchRatings(username)]);
       if (loading !== username) return; // another player was chosen meanwhile
       news = window.NewGames?.note(games, same(data?.username, username) ? data.games[0]?.url : null, tapped) || "";
-      data = { username, ratings, ongoing, games, at: Date.now() };
+      data = { username, ratings, games, at: Date.now() };
       save();
       window.Widgets?.gamesLoaded(username, games);
     } catch (err) {
@@ -83,16 +82,15 @@ window.HomePage = (() => {
     if (same(state.username, data.username) && state.gamesFetchedAt >= data.at) return;
     state.username = data.username;
     state.games = data.games;
-    state.ongoingGames = data.ongoing;
     state.gamesFetchedAt = data.at;
     renderGames(data.games, data.username);
   }
 
   /** A player was just loaded with the form: show those games here, then add the ratings. */
-  function gamesLoaded({ username, games, ongoing }) {
+  function gamesLoaded({ username, games }) {
     if (!phone()) return;
     if (!same(data?.username, username)) expanded = false;
-    data = { username, games, ongoing, ratings: same(data?.username, username) ? data.ratings : [], at: Date.now() };
+    data = { username, games, ratings: same(data?.username, username) ? data.ratings : [], at: Date.now() };
     loading = problem = news = "";
     save();
     render();

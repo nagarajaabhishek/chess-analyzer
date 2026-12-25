@@ -35,7 +35,6 @@ async function openHome() {
     escapeHtml: String, reviewedMode: () => null,
     $: id => (elements[id] ||= element()),
     fetchGamesDirect: async () => { loads++; return games; },
-    fetchOngoingGames: async () => [],
     chessComFetchWithRetry: async () => ({ ok: false }),
   });
   vm.runInContext(source.replace(/HomePage\.init\(\);\s*$/, "window.HomePage.init();"), context);
