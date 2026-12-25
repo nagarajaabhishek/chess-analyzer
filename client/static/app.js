@@ -22,7 +22,7 @@ const state = {
   liveEvalLines: [],
   // Variation navigation
   currentVariationPath: [],
-  showBestArrow: true,  // show best-move arrow on mistakes by default
+  showBestArrow: true,  // the green arrow (see arrowMove)
   fromCache: false,
   forceReanalyze: false,
   selectedSquare: null, // square with legal-move hints shown
@@ -2422,10 +2422,7 @@ function goToMove(idx) {
   // Move the cursor on the win-probability chart
   if (state.chart) state.chart.update("none");
 
-  // Draw game review arrows (played move and/or dashed best recommendation)
-  setTimeout(() => {
-    drawReviewArrows();
-  }, 50);
+  setTimeout(drawBoardArrow, 50);
 
   // Update captured pieces & remaining time clocks dynamically
   updateCapturedPieces(fen);
@@ -2620,7 +2617,7 @@ function refreshBoardMarks() {
   const move = getActiveMoves()[state.moveIndex];
   scheduleBoardMarks(move ? move.uci : null, move ? displayCls(move) : null);
   applyEndGameKingHighlights();
-  drawReviewArrows();
+  drawBoardArrow();
 }
 
 function updateEvalBar(cpWhite, label) {
@@ -2676,16 +2673,7 @@ async function triggerLiveEvaluation(fen) {
     renderEngineLines(data.lines);
     updateCoachBubbleWithLiveEval(data.lines);
 
-    // Draw live candidate arrows if setting is enabled and not in Game Review mode
-    if ($("chk-show-arrows").checked && !state.result) {
-      drawEngineArrows(data.lines);
-    } else if (state.result) {
-      // In game review, ensure review arrows are drawn
-      drawReviewArrows();
-    } else {
-      const oldSvg = document.getElementById("board-arrows-svg");
-      if (oldSvg) oldSvg.remove();
-    }
+    drawBoardArrow();
 
   } catch (err) {
     if (err.name === "AbortError") return; // ignored
@@ -2791,267 +2779,50 @@ function getSquareCoordinates(square) {
   return { x, y };
 }
 
-function drawEngineArrows(engineLines) {
-  const oldSvg = document.getElementById("board-arrows-svg");
-  if (oldSvg) oldSvg.remove();
+// ── The board's arrow ──────────────────────────────────
+const ARROW_COLOR = "rgba(34, 197, 94, 0.8)";
 
-  const boardEl = document.getElementById("board");
-  if (!boardEl) return;
-  const width = boardEl.offsetWidth;
-
-  // Create SVG overlay
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("id", "board-arrows-svg");
-  svg.style.position = "absolute";
-  svg.style.top = "0";
-  svg.style.left = "0";
-  svg.style.width = width + "px";
-  svg.style.height = width + "px";
-  svg.style.pointerEvents = "none";
-  svg.style.zIndex = "10";
-
-  const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
-  svg.appendChild(defs);
-
-  // Define Arrow arrowhead markers for all categories
-  const arrowConfigs = [
-    { name: "blunder",    color: "rgba(239, 68, 68, 0.75)" },
-    { name: "miss",       color: "rgba(232, 121, 249, 0.75)" },
-    { name: "mistake",    color: "rgba(249, 115, 22, 0.7)" },
-    { name: "inaccuracy", color: "rgba(251, 191, 36, 0.7)" },
-    { name: "brilliant",  color: "rgba(34, 211, 238, 0.85)" },
-    { name: "great",      color: "rgba(56, 189, 248, 0.8)" },
-    { name: "best",       color: "rgba(34, 197, 94, 0.7)" },
-    { name: "excellent",  color: "rgba(59, 130, 246, 0.7)" },
-    { name: "book",       color: "rgba(163, 230, 53, 0.7)" },
-    { name: "good",       color: "rgba(245, 158, 11, 0.55)" },
-    { name: "best_arrow", color: "rgba(34, 197, 94, 0.8)" }
-  ];
-
-  arrowConfigs.forEach(cfg => {
-    const marker = document.createElementNS("http://www.w3.org/2000/svg", "marker");
-    marker.setAttribute("id", `arrowhead-${cfg.name}`);
-    marker.setAttribute("markerWidth", "4.2");
-    marker.setAttribute("markerHeight", "4.2");
-    marker.setAttribute("refX", "3.1");
-    marker.setAttribute("refY", "2.1");
-    marker.setAttribute("orient", "auto");
-    
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", "M 0 0 L 4.2 2.1 L 0 4.2 z");
-    path.setAttribute("fill", cfg.color);
-    
-    marker.appendChild(path);
-    defs.appendChild(marker);
-  });
-
-  const arrows = [];
-
-  // 1. Gather live engine candidate moves
-  if (engineLines && engineLines.length) {
-    engineLines.forEach((m, idx) => {
-      if (m.uci) {
-        arrows.push({
-          uci: m.uci,
-          colorType: idx === 0 ? "best" : idx === 1 ? "excellent" : "good",
-          strokeWidth: idx === 0 ? "4.8" : idx === 1 ? "3.8" : "2.8",
-          isDashed: false
-        });
-      }
-    });
-  }
-
-  // 2. Gather game review played moves (if in game review mode)
-  if (state.result) {
-    const activeMoves = getActiveMoves();
-    const currentMove = activeMoves[state.moveIndex];
-    if (currentMove) {
-      if (currentMove.uci) {
-        arrows.push({
-          uci: currentMove.uci,
-          colorType: currentMove.cls || "good",
-          strokeWidth: "4.5",
-          isDashed: false
-        });
-      }
-      const isBadMove = ["inaccuracy", "mistake", "miss", "blunder"].includes(currentMove.cls);
-      if ((isBadMove || state.showBestArrow) && currentMove.best_uci && !currentMove.is_best && currentMove.uci !== currentMove.best_uci) {
-        arrows.push({
-          uci: currentMove.best_uci,
-          colorType: "best_arrow",
-          strokeWidth: "4.5",
-          isDashed: false
-        });
-      }
-    }
-  }
-
-  // 3. Draw gathered arrows to the SVG
-  arrows.forEach(arr => {
-    const from = arr.uci.slice(0, 2);
-    const to = arr.uci.slice(2, 4);
-    
-    const pStart = getSquareCoordinates(from);
-    const pEnd = getSquareCoordinates(to);
-    
-    const dx = pEnd.x - pStart.x;
-    const dy = pEnd.y - pStart.y;
-    const len = Math.sqrt(dx * dx + dy * dy);
-    if (len < 1) return;
-
-    const offset = width / 16;
-    const endX = pEnd.x - (dx / len) * offset;
-    const endY = pEnd.y - (dy / len) * offset;
-
-    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-    line.setAttribute("x1", pStart.x);
-    line.setAttribute("y1", pStart.y);
-    line.setAttribute("x2", endX);
-    line.setAttribute("y2", endY);
-    
-    const match = arrowConfigs.find(c => c.name === arr.colorType) || arrowConfigs[6];
-    line.setAttribute("stroke", match.color);
-    line.setAttribute("stroke-width", arr.strokeWidth);
-    line.setAttribute("marker-end", `url(#arrowhead-${arr.colorType})`);
-
-    if (arr.isDashed) {
-      line.setAttribute("stroke-dasharray", "5,4");
-    }
-    
-    svg.appendChild(line);
-  });
-
-  boardEl.appendChild(svg);
-}
-
-// ── Review Move Arrows (Chess.com Style) ───────────────
-const REVIEW_COLORS = {
-  blunder:    "rgba(239, 68, 68, 0.75)",
-  miss:       "rgba(232, 121, 249, 0.75)",
-  mistake:    "rgba(249, 115, 22, 0.7)",
-  inaccuracy: "rgba(251, 191, 36, 0.7)",
-  brilliant:  "rgba(34, 211, 238, 0.85)",
-  great:      "rgba(56, 189, 248, 0.8)",
-  best:       "rgba(34, 197, 94, 0.7)",
-  excellent:  "rgba(59, 130, 246, 0.7)",
-  book:       "rgba(163, 230, 53, 0.7)",
-  good:       "rgba(163, 230, 53, 0.55)",
-  best_arrow: "rgba(34, 197, 94, 0.8)"
-};
-
-function drawReviewArrows() {
-  const oldSvg = document.getElementById("board-arrows-svg");
-  if (oldSvg) oldSvg.remove();
-
-  if (!state.result) return;
-  const moves = getActiveMoves();
-  const move = moves[state.moveIndex];
-  if (!move) return;
-
-  const arrows = [];
-
-  // 1. Draw played move arrow
-  if (move.uci) {
-    arrows.push({
-      uci: move.uci,
-      type: displayCls(move) || "good"
-    });
-  }
-
-  // 2. Draw best move dashed arrow automatically for inaccuracies/mistakes/blunders, or if showBestArrow toggle is active
+/** The one move worth pointing at. In a side line that is the best next move; in the game
+    itself, what should have been played instead of an inaccuracy, mistake, miss or blunder. */
+function arrowMove() {
+  if (!state.result || !state.showBestArrow) return null;
+  if (state.currentVariationPath?.length) return state.liveEvalLines[0]?.uci || null;
+  const move = getActiveMoves()[state.moveIndex];
   const isBadMove = ["inaccuracy", "mistake", "miss", "blunder"].includes(displayCls(move));
-  if ((isBadMove || state.showBestArrow) && move.best_uci && !move.is_best && move.uci !== move.best_uci) {
-    arrows.push({
-      uci: move.best_uci,
-      type: "best_arrow"
-    });
-  }
-
-  drawVisualReviewArrows(arrows);
+  return isBadMove && !move.is_best && move.best_uci !== move.uci ? move.best_uci || null : null;
 }
 
-function drawVisualReviewArrows(arrows) {
-  if (!arrows || !arrows.length) return;
+function drawBoardArrow() {
+  document.getElementById("board-arrows-svg")?.remove();
+  const uci = arrowMove();
+  if (!uci) return;
 
   const boardEl = document.getElementById("board");
   const width = boardEl.offsetWidth;
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("id", "board-arrows-svg");
-  svg.style.position = "absolute";
-  svg.style.top = "0";
-  svg.style.left = "0";
-  svg.style.width = width + "px";
-  svg.style.height = width + "px";
-  svg.style.pointerEvents = "none";
-  svg.style.zIndex = "10";
+  const from = getSquareCoordinates(uci.slice(0, 2));
+  const to = getSquareCoordinates(uci.slice(2, 4));
+  const length = Math.hypot(to.x - from.x, to.y - from.y);
+  if (length < 1) return;
+  // Stop short, so the arrowhead sits on the target square instead of past it
+  const part = 1 - width / 16 / length;
 
-  const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
+  boardEl.insertAdjacentHTML("beforeend", `
+    <svg id="board-arrows-svg" data-move="${escapeHtml(uci)}" aria-hidden="true"
+         style="position:absolute;top:0;left:0;width:${width}px;height:${width}px;pointer-events:none;z-index:10">
+      <defs><marker id="arrowhead" markerWidth="4.2" markerHeight="4.2" refX="3.1" refY="2.1" orient="auto">
+        <path d="M 0 0 L 4.2 2.1 L 0 4.2 z" fill="${ARROW_COLOR}"/>
+      </marker></defs>
+      <line x1="${from.x}" y1="${from.y}" x2="${from.x + (to.x - from.x) * part}" y2="${from.y + (to.y - from.y) * part}"
+            stroke="${ARROW_COLOR}" stroke-width="4.5" marker-end="url(#arrowhead)"/>
+    </svg>`);
+}
 
-  // Define arrowhead markers for review classifications
-  const configs = [
-    { name: "blunder",    color: REVIEW_COLORS.blunder },
-    { name: "miss",       color: REVIEW_COLORS.miss },
-    { name: "mistake",    color: REVIEW_COLORS.mistake },
-    { name: "inaccuracy", color: REVIEW_COLORS.inaccuracy },
-    { name: "brilliant",  color: REVIEW_COLORS.brilliant },
-    { name: "great",      color: REVIEW_COLORS.great },
-    { name: "best",       color: REVIEW_COLORS.best },
-    { name: "excellent",  color: REVIEW_COLORS.excellent },
-    { name: "book",       color: REVIEW_COLORS.book },
-    { name: "good",       color: REVIEW_COLORS.good },
-    { name: "best_arrow", color: REVIEW_COLORS.best_arrow }
-  ];
-
-  configs.forEach(cfg => {
-    const marker = document.createElementNS("http://www.w3.org/2000/svg", "marker");
-    marker.setAttribute("id", `arrowhead-${cfg.name}`);
-    marker.setAttribute("markerWidth", "4.2");
-    marker.setAttribute("markerHeight", "4.2");
-    marker.setAttribute("refX", "3.1");
-    marker.setAttribute("refY", "2.1");
-    marker.setAttribute("orient", "auto");
-    
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", "M 0 0 L 4.2 2.1 L 0 4.2 z");
-    path.setAttribute("fill", cfg.color);
-    
-    marker.appendChild(path);
-    defs.appendChild(marker);
-  });
-  svg.appendChild(defs);
-
-  arrows.forEach(arr => {
-    const from = arr.uci.slice(0, 2);
-    const to = arr.uci.slice(2, 4);
-    
-    const pStart = getSquareCoordinates(from);
-    const pEnd = getSquareCoordinates(to);
-    
-    const dx = pEnd.x - pStart.x;
-    const dy = pEnd.y - pStart.y;
-    const len = Math.sqrt(dx * dx + dy * dy);
-    if (len < 1) return;
-
-    // Shift arrow end back slightly so the arrowhead sits on the center of the target square
-    const offset = width / 16;
-    const endX = pEnd.x - (dx / len) * offset;
-    const endY = pEnd.y - (dy / len) * offset;
-
-    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-    line.setAttribute("x1", pStart.x);
-    line.setAttribute("y1", pStart.y);
-    line.setAttribute("x2", endX);
-    line.setAttribute("y2", endY);
-    
-    const color = REVIEW_COLORS[arr.type] || "rgba(148, 163, 184, 0.7)";
-    line.setAttribute("stroke", color);
-    line.setAttribute("stroke-width", "4.5");
-    line.setAttribute("marker-end", `url(#arrowhead-${arr.type})`);
-    
-    svg.appendChild(line);
-  });
-
-  boardEl.appendChild(svg);
+/** "Show Arrows" beside the engine lines and "Best" on phones are the same setting. */
+function setShowArrow(on) {
+  state.showBestArrow = on;
+  $("chk-show-arrows").checked = on;
+  $("btn-mobile-show-best").classList.toggle("active", on);
+  drawBoardArrow();
 }
 
 // ── Move list ──────────────────────────────────────────
@@ -3405,7 +3176,7 @@ function showTooltip(e, move) {
   $("tooltip-cls").style.color = CLS[move.cls]?.color || "#fff";
   $("tooltip-cpl").textContent = move.is_best
     ? "Engine's best move"
-    : `Centipawn loss: ${move.cpl}`;
+    : move.cpl == null ? "" : `Centipawn loss: ${move.cpl}`; // explored moves have none
 
   const bestEl = $("tooltip-best");
   const bestLabel = move.best_san || move.best_uci;
@@ -3714,10 +3485,7 @@ $("btn-mobile-flip").addEventListener("click", () => {
   flipBoard();
 });
 $("btn-mobile-show-best").addEventListener("click", () => {
-  state.showBestArrow = !state.showBestArrow;
-  $("btn-mobile-show-best").classList.toggle("active", state.showBestArrow);
-
-  drawReviewArrows();
+  setShowArrow(!state.showBestArrow);
 });
 $("btn-mobile-retry").addEventListener("click", () => {
   // Go back one move so the user can retry dragging a different variation
@@ -3761,17 +3529,7 @@ document.querySelectorAll(".sidebar-tab").forEach(tab => {
   });
 });
 
-// "Show Arrows" toggle change handler
-$("chk-show-arrows").addEventListener("change", (e) => {
-  if (e.target.checked && !state.result) {
-    drawEngineArrows(state.liveEvalLines);
-  } else if (state.result) {
-    drawReviewArrows();
-  } else {
-    const oldSvg = document.getElementById("board-arrows-svg");
-    if (oldSvg) oldSvg.remove();
-  }
-});
+$("chk-show-arrows").addEventListener("change", e => setShowArrow(e.target.checked));
 
 // ── Phone configuration helper ────────────────────────
 function formatPhoneNumber(phoneNumberString) {
@@ -5035,6 +4793,7 @@ async function runLocalWasmLiveEval(fen) {
 
   state.liveEvalLines = lines;
   renderEngineLines(lines);
+  drawBoardArrow();
   updateCoachBubbleWithLiveEval(lines);
 
   // Rating a move needs the engine's view of the position before it. That is
@@ -5052,14 +4811,6 @@ async function runLocalWasmLiveEval(fen) {
     updateCoachBubble();
   }
 
-  if ($("chk-show-arrows").checked && !state.result) {
-    drawEngineArrows(lines);
-  } else if (state.result) {
-    drawReviewArrows();
-  } else {
-    const oldSvg = document.getElementById("board-arrows-svg");
-    if (oldSvg) oldSvg.remove();
-  }
 }
 
 /**
