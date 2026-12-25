@@ -710,7 +710,7 @@ async function loadGames(opts = {}) {
 
   try {
     // Always hit Chess.com from the browser for Analyzer (consistent offline-capable path)
-    const [gamesList, ongoing] = await Promise.all([fetchGamesDirect(username, 20), fetchOngoingGames(username)]);
+    const gamesList = await fetchGamesDirect(username, 20);
 
     if (!gamesList.length) {
       throw new Error("No recent games found for this user.");
@@ -719,7 +719,6 @@ async function loadGames(opts = {}) {
     const newestBefore = fromRefresh ? state.games?.[0]?.url : null;
     state.username = username;
     state.games = gamesList;
-    state.ongoingGames = ongoing;
     state.gamesFetchedAt = Date.now();
     window.Widgets?.gamesLoaded(username, gamesList);
 
@@ -735,7 +734,7 @@ async function loadGames(opts = {}) {
 
     renderGames(gamesList, username);
     showGamesNote(window.NewGames?.note(gamesList, newestBefore, opts.tapped));
-    window.HomePage?.gamesLoaded({ username, games: gamesList, ongoing });
+    window.HomePage?.gamesLoaded({ username, games: gamesList });
     // Push #games so browser Back from a review can return here, unless the
     // visitor opened another page while the games were loading
     if (!fromRefresh && window.location.hash === startedOn) goToRoute("games");
@@ -824,23 +823,6 @@ function resetGamesAnalytics() {
   });
   const hint = $("kpi-accuracy-hint");
   if (hint) hint.textContent = "";
-}
-
-/** Daily games still being played. They link to Chess.com: engine help mid-game breaks its rules. */
-function ongoingGamesHtml() {
-  const games = state.ongoingGames || [];
-  if (!games.length) return "";
-  return `<h3 class="games-group">Daily games in progress</h3>
-    ${games.map(g => `
-    <a class="game-row game-row--ongoing" href="${escapeHtml(g.url)}" target="_blank" rel="noopener">
-      <span class="game-row-opp">
-        <span class="game-row-opp-name">📅 ${escapeHtml(g.opponent)}</span>
-        <span class="game-row-opp-meta">You're ${g.player_color}${g.moves ? ` · ${g.moves} moves` : ""}</span>
-      </span>
-      <span class="ongoing-turn">${g.my_turn ? "Your move" : "Their move"}</span>
-    </a>`).join("")}
-    <p class="club-note">These open on Chess.com. You can review them here once they finish.</p>
-    <h3 class="games-group">Finished games</h3>`;
 }
 
 function renderGames(games, username) {
@@ -1004,7 +986,7 @@ function renderGames(games, username) {
   $("kpi-finish").textContent = finishBits.length ? finishBits.join(" · ") : "—";
 
   // ── Render Rows ─────────────────────────────────────
-  container.innerHTML = ongoingGamesHtml() + games.map((g, i) => {
+  container.innerHTML = games.map((g, i) => {
     const isWhite = g.player_color === "White";
     const opponent = isWhite ? g.black : g.white;
     const opponentRating = isWhite ? g.black_rating : g.white_rating;
@@ -4552,33 +4534,6 @@ function accuracyForSide(accuracies, isWhite) {
   const raw = isWhite ? accuracies.white : accuracies.black;
   const n = typeof raw === "number" ? raw : parseFloat(raw);
   return Number.isFinite(n) ? n : null;
-}
-
-/** Chess.com keeps unfinished daily games out of its archives. Never blocks the main list. */
-async function fetchOngoingGames(username) {
-  const uname = username.toLowerCase().trim();
-  try {
-    const res = await chessComFetchWithRetry(`https://api.chess.com/pub/player/${encodeURIComponent(uname)}/games`);
-    if (!res.ok) return [];
-    const nameOf = url => decodeURIComponent(String(url || "").split("/").pop());
-    return ((await res.json()).games || [])
-      .filter(g => /^https:\/\/www\.chess\.com\//.test(g.url))
-      .map(g => {
-        const isWhite = nameOf(g.white).toLowerCase() === uname;
-        const tag = String(g.pgn || "").match(isWhite ? /\[Black "([^"]+)"\]/ : /\[White "([^"]+)"\]/);
-        return {
-          url: g.url,
-          opponent: tag?.[1] || nameOf(isWhite ? g.black : g.white),
-          player_color: isWhite ? "White" : "Black",
-          my_turn: g.turn === (isWhite ? "white" : "black"),
-          moves: countPgnFullMoves(g.pgn || ""),
-        };
-      })
-      .sort((a, b) => b.my_turn - a.my_turn);
-  } catch (err) {
-    console.warn("Could not load games in progress:", err);
-    return [];
-  }
 }
 
 async function fetchGamesDirect(username, count = 20) {

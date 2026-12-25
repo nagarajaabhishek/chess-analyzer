@@ -219,7 +219,6 @@ window.Widgets = (() => {
     if (window.location.hash !== "#home") return; // moved on while it loaded
 
     // The list is ready behind the review's Back button
-    if (state.username !== username) state.ongoingGames = [];
     state.username = username;
     state.games = list;
     state.gamesFetchedAt = Date.now();

@@ -38,7 +38,6 @@ async function openList({ width = 1280 } = {}) {
     goToRoute: name => { routed++; window.location.hash = `#${name}`; },
     $: id => (elements[id] ||= element()),
     fetchGamesDirect: async () => { loads++; if (fail) throw new Error("busy"); return games; },
-    fetchOngoingGames: async () => [],
   });
   vm.runInContext(source, context);
   const settle = () => new Promise(resolve => setTimeout(resolve, 0));
