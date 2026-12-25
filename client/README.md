@@ -27,8 +27,7 @@ If Flask is not running, the app sets `useLocalWasm = true` and stays fully usab
 ```bash
 cd client
 npm install          # also runs copy-engine (Stockfish → static/js)
-cd static
-python3 -m http.server 5173
+npm start
 ```
 
 Open **http://localhost:5173**

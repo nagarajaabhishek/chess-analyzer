@@ -33,8 +33,7 @@ Fastest web run (no Python backend):
 ```bash
 cd client
 npm install                 # installs deps + copies Stockfish 19 lite-single → static/js
-cd static
-python3 -m http.server 5173
+npm start
 ```
 
 Open http://localhost:5173 — enter a Chess.com username, analyse with WebAssembly Stockfish 19.
