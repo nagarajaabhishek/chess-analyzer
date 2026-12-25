@@ -18,7 +18,7 @@ window.HomePage = (() => {
   let data = null;    // { username, ratings, ongoing, games, at }; ongoing is for the Games page
   let loading = "";   // the username being loaded
   let problem = "";
-  let nothingNew = false; // Refresh was tapped and Chess.com had no newer game
+  let news = "";      // a new game, or that Chess.com may not have published one yet (js/new-games.js)
   let expanded = false;
   let scroll = 0;     // where the list was when a review opened
 
@@ -59,13 +59,13 @@ window.HomePage = (() => {
     if (same(loading, username)) return;
     loading = username;
     problem = "";
-    nothingNew = false;
+    news = "";
     render();
     try {
       const [games, ongoing, ratings] = await Promise.all(
         [fetchGamesDirect(username), fetchOngoingGames(username), fetchRatings(username)]);
       if (loading !== username) return; // another player was chosen meanwhile
-      nothingNew = tapped && same(data?.username, username) && data.games[0]?.url === games[0]?.url;
+      news = window.NewGames?.note(games, same(data?.username, username) ? data.games[0]?.url : null, tapped) || "";
       data = { username, ratings, ongoing, games, at: Date.now() };
       save();
       window.Widgets?.gamesLoaded(username, games);
@@ -93,8 +93,7 @@ window.HomePage = (() => {
     if (!phone()) return;
     if (!same(data?.username, username)) expanded = false;
     data = { username, games, ongoing, ratings: same(data?.username, username) ? data.ratings : [], at: Date.now() };
-    loading = problem = "";
-    nothingNew = false;
+    loading = problem = news = "";
     save();
     render();
     fetchRatings(username).then(ratings => {
@@ -114,6 +113,7 @@ window.HomePage = (() => {
     showView("view-games");
     document.querySelector(`.games-tab[data-gamestab="${voice ? "voice" : "chesscom"}"]`).click();
     $("games-title").textContent = voice ? "Your voice games" : "Your stats";
+    showGamesNote("");
     $("games-sub").textContent = voice ? "" : `${data.username} · last ${data.games.length} games`;
     return true;
   }
@@ -172,10 +172,17 @@ window.HomePage = (() => {
     $("home-refresh").textContent = loading ? "Refreshing…" : "Refresh";
     const note = problem ? `${problem}${shown ? " These are the games from last time." : ""}`
       : loading && !shown ? `Loading games for ${username}…`
-      : nothingNew && shown ? `Chess.com has no newer finished games for ${username}. A new game can take a few minutes to appear there.` : "";
+      : shown ? news : "";
     $("home-note").textContent = note;
     $("home-note").classList.toggle("hidden", !note);
     $("home-retry").classList.toggle("hidden", !problem);
+  }
+
+  /** For the check every minute in js/new-games.js: only on Home, with the games loaded. */
+  function listOnScreen() {
+    const username = player();
+    if (!["", "#home"].includes(window.location.hash) || loading || !same(data?.username, username)) return null;
+    return { username, newest: data.games[0]?.url, reload: () => load(username) };
   }
 
   /** Called on every change of page. */
@@ -202,7 +209,7 @@ window.HomePage = (() => {
     if (["#stats", "#voice-games"].includes(window.location.hash)) handleHashRouting(); // reloaded there
   }
 
-  return { init, show, showPart, takeScroll, gamesLoaded };
+  return { init, show, showPart, takeScroll, gamesLoaded, listOnScreen };
 })();
 
 HomePage.init();

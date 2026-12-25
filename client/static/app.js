@@ -585,6 +585,7 @@ async function customFetch(url) {
       return {
         ok: response.status >= 200 && response.status < 300,
         status: response.status,
+        headers: { get: name => Object.entries(response.headers || {}).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1] ?? null },
         json: async () => response.data,
         text: async () => typeof response.data === 'string' ? response.data : JSON.stringify(response.data)
       };
@@ -605,7 +606,7 @@ async function fetchWithTimeout(url, options = {}, ms = 15000) {
     clearTimeout(timer);
     timer = setTimeout(() => controller.abort(), ms * 4);
     const body = await res.text();
-    return { ok: res.ok, status: res.status, text: async () => body, json: async () => JSON.parse(body) };
+    return { ok: res.ok, status: res.status, headers: res.headers, text: async () => body, json: async () => JSON.parse(body) };
   } finally {
     clearTimeout(timer);
   }
@@ -715,7 +716,7 @@ async function loadGames(opts = {}) {
       throw new Error("No recent games found for this user.");
     }
 
-    const nothingNew = opts.tapped && state.games?.[0]?.url === gamesList[0].url;
+    const newestBefore = fromRefresh ? state.games?.[0]?.url : null;
     state.username = username;
     state.games = gamesList;
     state.ongoingGames = ongoing;
@@ -733,7 +734,7 @@ async function loadGames(opts = {}) {
     $("header-username").classList.remove("hidden");
 
     renderGames(gamesList, username);
-    if (nothingNew) $("games-sub").textContent += " · Chess.com has no newer finished games. A new game can take a few minutes to appear there.";
+    showGamesNote(window.NewGames?.note(gamesList, newestBefore, opts.tapped));
     window.HomePage?.gamesLoaded({ username, games: gamesList, ongoing });
     // Push #games so browser Back from a review can return here, unless the
     // visitor opened another page while the games were loading
@@ -757,6 +758,11 @@ async function loadGames(opts = {}) {
       refreshBtn.textContent = "Refresh";
     }
   }
+}
+
+function showGamesNote(text) {
+  $("games-note").textContent = text || "";
+  $("games-note").classList.toggle("hidden", !text);
 }
 
 const GAMES_FRESH_MS = 30 * 1000; // coming back sooner than this doesn't ask Chess.com again
@@ -4586,6 +4592,7 @@ async function fetchGamesDirect(username, count = 20) {
 
   // Walk newest → oldest archives until we have `count` games (serial + light pacing).
   const allGames = [];
+  let publishedAt = null;
   for (let i = archives.length - 1; i >= 0 && allGames.length < count; i--) {
     const r = await chessComFetchWithRetry(archives[i]);
     if (!r.ok) {
@@ -4593,6 +4600,7 @@ async function fetchGamesDirect(username, count = 20) {
       if (i === archives.length - 1) throw new Error(`Chess.com couldn't send your latest games (${r.status}). Try again in a minute.`);
       continue;
     }
+    if (i === archives.length - 1) publishedAt = window.NewGames?.publishedAt(r) || null;
     const d = await r.json();
     const monthGames = d.games || [];
     allGames.push(...monthGames);
@@ -4678,6 +4686,7 @@ async function fetchGamesDirect(username, count = 20) {
     localStorage.setItem("chesscom_last_user", uname);
   } catch (_) {}
 
+  formatted.publishedAt = publishedAt; // read by js/new-games.js
   return formatted;
 }
 
