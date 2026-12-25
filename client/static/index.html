@@ -435,13 +435,13 @@
       <h2>Ratings <a href="#stats">Your stats</a></h2>
       <div class="home-strip" data-items></div>
     </div>
+    <p id="home-note" class="club-note hidden" role="status"></p>
+    <button type="button" id="home-retry" class="btn-ghost btn-small hidden">Try again</button>
     <div class="home-section hidden" id="home-history">
       <h2>Game history <button type="button" id="home-refresh">Refresh</button></h2>
       <div data-items></div>
       <button type="button" id="home-more" class="home-more">Show more</button>
     </div>
-    <p id="home-note" class="club-note hidden" role="status"></p>
-    <button type="button" id="home-retry" class="btn-ghost btn-small hidden">Try again</button>
   </section>
 
   <!-- LANDING PAGE (tablet and desktop). style.css hides these sections on phones by class name:
@@ -853,6 +853,7 @@
     <div>
       <h2 id="games-title">Recent Games</h2>
       <p id="games-sub" class="page-sub"></p>
+      <p id="games-note" class="games-note hidden" role="status"></p>
     </div>
     <div class="games-header-actions">
       <button type="button" id="btn-refresh-games" class="btn-ghost btn-small" title="Reload from Chess.com">Refresh</button>
@@ -1511,6 +1512,7 @@
 <script src="/app.js"></script>
 <script src="/js/settings.js"></script>
 <script src="/js/widgets.js"></script>
+<script src="/js/new-games.js"></script>
 <script src="/js/home.js"></script>
 <script src="/js/android-back.js"></script>
 </body>
