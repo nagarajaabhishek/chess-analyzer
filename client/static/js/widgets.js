@@ -65,6 +65,7 @@ window.Widgets = (() => {
       total: newest.length,
       review: saved.review?.summary || null,
       newer: newerGame(),
+      latest: saved.latest ? { opponent: saved.latest.opponent } : null, // the game "Analyze latest" opens
     };
     plugin.update({ data: JSON.stringify(data) }).catch(err => console.warn("Updating the widgets failed", err));
   }
