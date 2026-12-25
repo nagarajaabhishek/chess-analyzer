@@ -129,7 +129,7 @@ window.HomePage = (() => {
     if (!game) return;
     shareWithGamesPage();
     scroll = window.scrollY;
-    state.analysisMode = reviewedMode(game.url) || state.analysisMode;
+    state.analysisMode = reviewedMode(game.url) || chosenDepth();
     startAnalysis(game);
   }
 
@@ -180,13 +180,11 @@ window.HomePage = (() => {
 
   /** Called on every change of page. */
   function show() {
-    const analyze = ["#analysis", "#section-analysis"].includes(window.location.hash);
-    $("view-home").classList.toggle("is-analyze", analyze);
     const username = player();
     data ||= saved();
     render();
     const home = ["", "#home"].includes(window.location.hash);
-    if (!phone() || !home || !username) return;
+    if (!phone() || !home || !username || window.Widgets?.loadingLatest?.()) return;
     if (!same(data?.username, username) || Date.now() - data.at > FRESH_MS) load(username);
   }
 

@@ -28,8 +28,12 @@ window.handleAndroidBack = () => {
     case "#review":
       leaveAnalysisToGames();
       return true;
-    case "#games":
-      return go("analysis");
+    case "#faq":
+    case "#about":
+    case "#accessibility":
+    case "#blindfold-chess":
+    case "#voice-commands":
+      return go(pageParent());
     default:
       return go("home");
   }

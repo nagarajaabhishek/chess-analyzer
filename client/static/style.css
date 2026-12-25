@@ -2862,9 +2862,10 @@ button.engine-line-clickable:focus-visible {
     cursor: pointer;
   }
   #home-note { margin: 22px 0 10px; }
-  .home-depth.mode-selector { display: flex; justify-content: space-between; margin: 14px 0 0; }
-  .home-depth .mode-btn { min-height: 40px; padding: 6px 10px; }
   #section-analysis .analysis-card-wrap, #section-analysis .search-card { min-width: 0; max-width: 100%; }
+  #section-analysis .analysis-card-wrap { width: 100%; }
+  #play-back { display: none; } /* Play is a tab */
+  #view-play .header-top-row:has(.profile-tag.hidden) { display: none; }
   #username-input { min-width: 0; width: 100%; }
   .play-voice-games { text-decoration: none; }
   /* Home has the list of games; this page keeps the statistics or the voice games */
@@ -2896,11 +2897,10 @@ button.engine-line-clickable:focus-visible {
   .home-main-action button:active { filter: brightness(.92); }
   #view-home { padding-bottom: 84px; }
 
-  /* Home shows the player's games, Analyze the forms. Without a player Home shows both. */
-  #view-home.has-player:not(.is-analyze) #section-analysis { display: none; }
-  #view-home.is-analyze .home-section, #view-home.is-analyze #home-note, #view-home.is-analyze #home-retry,
-  #view-home.is-analyze .mobile-home--call, #view-home.is-analyze .home-main-action { display: none; }
-  #view-home.is-analyze { padding-bottom: 16px; }
+  /* Home: with a player, the name form is in Settings and only the PGN form stays */
+  #view-home.has-player #section-analysis .search-card:not(#pgn-card), #section-analysis .home-depth { display: none; }
+  /* Backup and export are in Settings */
+  #my-games-where, #my-games-export, #view-my-games #drive-backup { display: none; }
 
   .home-call {
     display: flex;
@@ -2990,25 +2990,7 @@ button.engine-line-clickable:focus-visible {
   body.is-reviewing, body:has(#view-record.active #rec-game:not(.hidden)) { padding-bottom: 0; }
   body.is-reviewing .tab-bar, body:has(#view-record.active #rec-game:not(.hidden)) .tab-bar { display: none; }
   .view { min-height: calc(100dvh - var(--tab-bar) - env(safe-area-inset-bottom, 0px)); }
-  /* "More" is a sheet above the bar, without the pages the bar already has */
-  .nav-drawer {
-    top: auto;
-    right: 0;
-    bottom: 0;
-    width: min(520px, 100%);
-    height: auto;
-    margin: 0 auto;
-    gap: 8px;
-    padding: 14px 18px calc(18px + env(safe-area-inset-bottom, 0px));
-    border: 1px solid var(--border);
-    border-bottom: 0;
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-    transform: translateY(105%);
-  }
-  body.nav-drawer-open .nav-drawer { transform: none; }
-  .nav-drawer-link--in-bar { display: none; }
-  .nav-drawer-close { width: 44px; height: 44px; }
-  /* Title only: Home has the refresh, Analyze the depth */
+  /* Title only: Home has the refresh, Settings the depth */
   #view-games .page-header { position: relative; padding: 4px 16px 0; gap: 10px; }
   #view-games .page-header > :first-child { min-height: 52px; }
 
@@ -4945,6 +4927,35 @@ input[type="date"].club-input { display: block; min-width: 0; max-width: 100%; -
 input[type="date"].club-input::-webkit-date-and-time-value { text-align: left; }
 .club-note { margin: 12px 0; font-size: 13px; color: var(--text-2); }
 .club-note.is-error { color: #fca5a5; }
+
+.my-games-backup { margin-top: 16px; text-decoration: none; }
+@media (min-width: 901px) { .my-games-backup { display: none; } }
+
+.settings-group { margin-top: 14px; padding: 14px; background: var(--card); border: 1px solid var(--border-2); border-radius: 16px; }
+.settings-group h3 { margin-bottom: 10px; font-size: 16px; }
+.settings-group .club-note { margin: 10px 0 0; }
+.settings-row { display: flex; gap: 8px; }
+.settings-row .club-input { flex: 1; min-width: 0; margin: 0; }
+.settings-group .mode-btns { display: flex; }
+.settings-group .mode-btn { flex: 1; min-height: 44px; }
+#settings-where { margin: 0 0 12px; }
+.settings-links > * {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: none;
+  color: var(--text);
+  font: 500 15px var(--font);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.settings-links > :first-child { border-top: 0; }
 
 .my-games-list { margin-top: 12px; }
 .my-game {

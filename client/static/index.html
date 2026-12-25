@@ -64,7 +64,7 @@
         "name": "Are my games shared with anyone or stored in a cloud?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. The games you record and the analysis of your games stay on your device. There is no account and no cloud copy."
+          "text": "No. The games you record and the analysis of your games stay on your device. There is no account, and ChessNow keeps no cloud copy."
         }
       },
       {
@@ -128,7 +128,7 @@
         "name": "Can I lose my recorded games?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes. Clearing this browser's site data, or deleting the iPhone app, deletes them. To keep a backup, open My games and choose Export all games."
+          "text": "Yes. Clearing this browser's site data, or deleting the iPhone app, deletes them. To keep your own copy, choose Export all games. It is in Settings on a phone and in My games on a computer."
         }
       },
       {
@@ -375,10 +375,9 @@
 <!-- Phones: menu bar at the bottom. "More" opens the sheet with the other pages. -->
 <nav id="tab-bar" class="tab-bar" aria-label="Main">
   <a href="#home" class="tab-link"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg><span>Home</span></a>
-  <a href="#analysis" class="tab-link"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20"/></svg><span>Analyze</span></a>
   <a href="#my-games" class="tab-link"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h6l2 2h8v11H4z"/></svg><span>My games</span></a>
   <a href="#play" class="tab-link"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg><span>Play</span></a>
-  <button type="button" id="tab-more" class="tab-link" aria-controls="nav-drawer" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>More</span></button>
+  <a href="#settings" class="tab-link"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9M13 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0M5 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0"/></svg><span>Settings</span></a>
 </nav>
 <!-- Menu button during a review on larger screens; phones use the menu bar below -->
 <button type="button" id="nav-sandwich" class="nav-sandwich" aria-label="Open menu" aria-controls="nav-drawer" aria-expanded="false">
@@ -394,10 +393,10 @@
     <button type="button" id="nav-drawer-close" class="nav-drawer-close" aria-label="Close menu">×</button>
   </div>
   <nav class="nav-drawer-links" aria-label="Main">
-    <a href="#home" class="nav-drawer-link nav-drawer-link--in-bar">Home</a>
-    <a href="#play" class="nav-drawer-link nav-drawer-link--in-bar">Play Lobby</a>
-    <a href="#analysis" class="nav-drawer-link nav-drawer-link--in-bar">Analyze</a>
-    <a href="#my-games" class="nav-drawer-link nav-drawer-link--in-bar">My Games</a>
+    <a href="#home" class="nav-drawer-link">Home</a>
+    <a href="#play" class="nav-drawer-link">Play Lobby</a>
+    <a href="#analysis" class="nav-drawer-link">Analyze</a>
+    <a href="#my-games" class="nav-drawer-link">My Games</a>
     <a href="#faq" class="nav-drawer-link">FAQ</a>
     <a href="#voice-commands" class="nav-drawer-link">Voice Guide</a>
     <a href="/pages/compare.html" class="nav-drawer-link web-only">Compare</a>
@@ -416,8 +415,9 @@
     <h1 class="mobile-home-brand">
       <span class="logo-icon" aria-hidden="true">♟︎</span>
       <span class="logo-text">ChessNow</span>
-      <a href="#analysis" id="home-player" class="home-player hidden" title="Change the Chess.com player"></a>
+      <a href="#settings" id="home-player" class="home-player hidden" title="Change the Chess.com player"></a>
     </h1>
+    <p id="widget-loading" class="club-note hidden" role="status"></p>
 
     <button type="button" id="btn-continue-review" class="home-continue hidden">
       <span id="continue-review-board" class="mini-board" aria-hidden="true"></span>
@@ -960,6 +960,7 @@
     <div id="my-games-list" class="my-games-list"></div>
     <p id="my-games-where" class="club-note"></p>
     <button type="button" id="my-games-export" class="btn-ghost">Export all games (PGN)</button>
+    <a href="#settings" class="home-pgn-toggle my-games-backup">Backup and export <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>
     <section id="drive-backup" class="drive-backup hidden" aria-labelledby="drive-title"></section>
   </div>
 </div>
@@ -1342,6 +1343,54 @@
 </div><!-- /view-analysis -->
 
 <!-- ═══════════════════════════════════════════
+     VIEW: SETTINGS (phones and the apps; js/settings.js)
+═══════════════════════════════════════════ -->
+<div id="view-settings" class="view hidden">
+  <div class="club-page settings-page">
+    <div class="club-head"><h2>Settings</h2></div>
+
+    <section class="settings-group" aria-labelledby="settings-player-title">
+      <h3 id="settings-player-title">Chess.com player</h3>
+      <form id="settings-player-form" class="settings-row" autocomplete="off">
+        <label for="settings-player" class="sr-only">Chess.com username</label>
+        <input id="settings-player" class="club-input" type="text" placeholder="Username" autocapitalize="none" autocorrect="off" enterkeyhint="go" spellcheck="false"/>
+        <button type="submit" id="settings-player-save" class="btn btn-primary btn-small">Load games</button>
+      </form>
+      <p id="settings-player-error" class="inline-error hidden" role="alert"></p>
+      <p class="club-note">Home shows this player's games and ratings.</p>
+    </section>
+
+    <section class="settings-group" aria-labelledby="settings-depth-title">
+      <h3 id="settings-depth-title">Analysis depth</h3>
+      <div class="mode-btns" role="group" aria-labelledby="settings-depth-title">
+        <button type="button" class="mode-btn" data-mode="quick">Quick</button>
+        <button type="button" class="mode-btn" data-mode="normal">Normal</button>
+        <button type="button" class="mode-btn" data-mode="deep">Deep</button>
+      </div>
+      <p class="club-note">Used for new reviews. Deep looks further ahead and takes longer.</p>
+    </section>
+
+    <section class="settings-group" aria-labelledby="settings-backup-title">
+      <h3 id="settings-backup-title">Backup</h3>
+      <p id="settings-where" class="club-note"></p>
+      <button type="button" id="settings-export" class="btn-ghost">Export all games (PGN)</button>
+      <div id="settings-drive"></div>
+    </section>
+
+    <section class="settings-group" aria-labelledby="settings-help-title">
+      <h3 id="settings-help-title">Help and feedback</h3>
+      <div class="settings-links">
+        <a href="#faq">FAQ <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>
+        <a href="#voice-commands">Voice guide <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>
+        <a href="/pages/compare.html" class="web-only">Compare <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>
+        <a href="#about">About ChessNow <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>
+        <button type="button" class="btn-feedback">Send feedback <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════
      VIEW: ABOUT
 ═══════════════════════════════════════════ -->
 <div id="view-about" class="view hidden">
@@ -1371,7 +1420,7 @@
 
       <h3>What isn't finished</h3>
       <p class="web-only">Voice play sometimes mishears moves, and the Play Lobby is under construction. Recorded games stay in one browser and don't sync between devices. There is no App Store or Google Play version.</p>
-      <p class="app-only">Voice play sometimes mishears moves, and for now it works only over a phone call. Recorded games stay on this device and don't sync to others.</p>
+      <p class="app-only">Voice play sometimes mishears moves, and for now it works only over a phone call. Recorded games stay on this device, apart from your phone's own backup, and don't sync to others.</p>
 
       <h3>Open source</h3>
       <p>ChessNow is free software under the GNU General Public License v3.0. The code is on <a href="https://github.com/nagarajaabhishek/chess-analyzer" target="_blank" rel="noopener">GitHub</a>, where you can report problems or help build it.</p>
@@ -1460,6 +1509,7 @@
 <script src="/js/drive-backup.js"></script>
 <script src="/js/voice-call.js"></script>
 <script src="/app.js"></script>
+<script src="/js/settings.js"></script>
 <script src="/js/widgets.js"></script>
 <script src="/js/home.js"></script>
 <script src="/js/android-back.js"></script>

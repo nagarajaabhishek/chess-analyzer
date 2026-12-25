@@ -578,6 +578,7 @@ window.ClubGames = (() => {
     if (!ECOUrl && !Opening) reviewed.opening = game.event || "Club game";
     reviewed.player_color = game.board === "black" ? "Black" : "White";
     state.games = state.games || [];
+    state.analysisMode = reviewedMode(reviewed.url) || chosenDepth();
     startAnalysis(reviewed);
   }
 
@@ -711,12 +712,18 @@ window.ClubGames = (() => {
     await refreshList();
   }
 
+  /** Where the games are and what happens to them when the phone is lost, in plain words. */
+  function whereSaved() {
+    if (!files()) return "Your games are saved in this browser on this device. Clearing site data deletes them, so export the ones you want to keep.";
+    return onAndroid()
+      ? "Your games are saved on this phone. If Google backup is on, they are part of your phone's backup too, and come back when you set up a new phone or reinstall ChessNow. Without it, uninstalling ChessNow deletes them. Export the games you can't lose."
+      : "Your games are saved on this iPhone, and in the Files app under On My iPhone, ChessNow, games. If iCloud Backup is on, they are part of your iPhone's backup too, and come back when you restore it. Deleting ChessNow deletes them from this iPhone. Export the games you can't lose.";
+  }
+
   async function refreshList() {
     await saving;
-    $("my-games-where").textContent = files() && onAndroid()
-      ? "Saved only on this phone, inside ChessNow. Uninstalling the app deletes them, so export the games you want to keep."
-      : files() ? "Saved on this iPhone. Also in the Files app under On My iPhone, ChessNow, games."
-      : "Saved in this browser on this device. Clearing site data deletes them.";
+    $("my-games-where").textContent = whereSaved();
+    if (window.innerWidth > 900) $("my-games-export").after($("drive-backup")); // Settings has it on phones
     try {
       const ids = await store.ids();
       list = await Promise.all(ids.map(async id => fromPgn(id, await store.read(id).catch(() => null), { check: false })));
@@ -854,12 +861,7 @@ window.ClubGames = (() => {
     $("btn-home-record").addEventListener("click", newGame);
     $("my-games-new").addEventListener("click", newGame);
     $("my-games-search").addEventListener("input", renderList);
-    $("my-games-export").addEventListener("click", () => sharePgnFile(
-      list.filter(g => !g.damaged).map(g => toPgn(g)).join("\n"), `ChessNow-games-${today()}.pgn`
-    ).catch(err => {
-      console.error("Exporting the games failed", err);
-      window.alert("The games couldn't be exported.");
-    }));
+    $("my-games-export").addEventListener("click", exportAll);
     $("my-games-list").addEventListener("click", e => {
       const btn = e.target.closest("button");
       if (btn?.dataset.open) open(btn.dataset.open);
@@ -903,8 +905,19 @@ window.ClubGames = (() => {
 
   const count = async () => (await store.ids()).length;
 
+  async function exportAll() {
+    try {
+      await refreshList(); // Settings can be opened before My games
+      const games = list.filter(g => !g.damaged);
+      if (games.length) await sharePgnFile(games.map(g => toPgn(g)).join("\n"), `ChessNow-games-${today()}.pgn`);
+    } catch (err) {
+      console.error("Exporting the games failed", err);
+      window.alert("The games couldn't be exported.");
+    }
+  }
+
   return {
-    init, store, open, newGame, count, showRecord, showList, refreshList, turnAnalysisOff, toPgn, fromPgn,
+    init, store, open, newGame, count, exportAll, whereSaved, showRecord, showList, refreshList, turnAnalysisOff, toPgn, fromPgn,
     importPgn, importAndReview, saveReviewed, keepLines, addLines, backup,
   };
 })();

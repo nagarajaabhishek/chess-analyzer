@@ -10,7 +10,7 @@
 const state = {
   username:    "",
   games:       [],
-  analysisMode:"normal",
+  analysisMode:"normal", // of the open review; chosenDepth() is the setting
   currentGame: null,
   result:      null,    // analysis result object
   moveIndex:   -1,      // -1 = start position
@@ -165,9 +165,16 @@ function readLastReview() {
   }
 }
 
+const DEPTH_KEY = "chessnow_depth";
+/** The analysis depth picked for new reviews. Opening an old review doesn't change it. */
+function chosenDepth() {
+  const mode = localStorage.getItem(DEPTH_KEY);
+  return ["quick", "normal", "deep"].includes(mode) ? mode : "normal";
+}
+
 /** The depth this game was already reviewed at, preferring the chosen one. */
 function reviewedMode(url) {
-  return [state.analysisMode, "normal", "deep", "quick"].find(mode =>
+  return [chosenDepth(), "normal", "deep", "quick"].find(mode =>
     localStorage.getItem(`${ReviewMath.REVIEW_CACHE_PREFIX}${url}_${mode}`));
 }
 
@@ -282,9 +289,9 @@ function setReviewing(on) {
   if (!on) closeNavDrawer();
 }
 
-// Opened by the review menu button on larger screens and by "More" on phones
+// The review menu on larger screens; phones have the bar at the bottom instead
 function setMenuExpanded(on) {
-  ["nav-sandwich", "tab-more"].forEach(id => $(id)?.setAttribute("aria-expanded", String(on)));
+  $("nav-sandwich")?.setAttribute("aria-expanded", String(on));
 }
 
 function openNavDrawer() {
@@ -320,7 +327,6 @@ function toggleNavDrawer() {
 
 function initNavDrawer() {
   $("nav-sandwich")?.addEventListener("click", toggleNavDrawer);
-  $("tab-more")?.addEventListener("click", toggleNavDrawer);
   $("nav-drawer-close")?.addEventListener("click", closeNavDrawer);
   $("nav-drawer-backdrop")?.addEventListener("click", closeNavDrawer);
   document.querySelectorAll(".nav-drawer-link").forEach(link => {
@@ -418,6 +424,20 @@ function redirectRoute(name) {
   handleHashRouting();
 }
 
+const TABS = ["#home", "#my-games", "#play", "#settings"]; // the phone menu bar
+let lastTab = "#settings";
+
+/** Where Back goes from the FAQ, a guide or About: on phones the tab it was opened from. */
+const pageParent = () => (window.innerWidth <= 900 ? lastTab : "#home").slice(1);
+
+/** The phone tab that a page belongs to. */
+function tabOf(hash) {
+  if (["#faq", "#about", "#accessibility", "#blindfold-chess", "#voice-commands"].includes(hash)) return lastTab;
+  if (hash === "#record" || (hash === "#review" && state.currentGame?.club_id)) return "#my-games";
+  if (hash === "#voice-games") return "#play";
+  return TABS.includes(hash) ? hash : "#home";
+}
+
 // Global hash routing controller
 let firstRoute = true;
 function handleHashRouting() {
@@ -439,8 +459,21 @@ function handleHashRouting() {
 
   renderMobileHome();
 
-  // Mark the current page in the header, the phone menu bar and its More sheet
-  document.querySelectorAll(".nav-link, .nav-drawer-link, a.tab-link").forEach(link => {
+  // Phones have no Analyze page: Home has its forms and Settings its choices
+  const phone = window.innerWidth <= 900;
+  if (phone && (hash === "#analysis" || hash === "#section-analysis")) return redirectRoute("home");
+  if (!phone && hash === "#settings") return redirectRoute("analysis");
+
+  // Mark the current page in the phone menu bar, then in the header and the review menu
+  const tab = tabOf(hash);
+  lastTab = tab;
+  document.querySelectorAll(".tab-link").forEach(link => {
+    const active = link.getAttribute("href") === tab;
+    link.classList.toggle("active-link", active);
+    if (active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+  document.querySelectorAll(".nav-link, .nav-drawer-link").forEach(link => {
     const href = link.getAttribute("href");
     // Keep Analyze highlighted across the whole Analyzer flow
     const analyzeActive = href === "#analysis" && (
@@ -459,7 +492,6 @@ function handleHashRouting() {
     if (active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
-  $("tab-more")?.classList.toggle("active-link", !!document.querySelector(".nav-drawer-link.active-link:not(.nav-drawer-link--in-bar)"));
 
   // Scrolling is instant here: a smooth scroll down the long home page takes over a
   // second, stops when interrupted, and made Analyze look as if nothing had happened.
@@ -472,6 +504,8 @@ function handleHashRouting() {
     ClubGames.showList();
   } else if (hash === "#record") {
     ClubGames.showRecord();
+  } else if (hash === "#settings") {
+    window.SettingsPage?.show(); // js/settings.js comes back here when the page has just opened
   } else if (hash === "#play") {
     showView("view-play");
     window.scrollTo(0, 0);
@@ -1008,6 +1042,7 @@ function renderGames(games, username) {
   container.querySelectorAll(".game-row[data-idx]").forEach(row => {
     row.addEventListener("click", () => {
       const idx = parseInt(row.dataset.idx, 10);
+      state.analysisMode = chosenDepth();
       startAnalysis(state.games[idx]);
     });
   });
@@ -3623,12 +3658,21 @@ document.addEventListener("click", e => {
 });
 
 // Games
+function showDepth() {
+  document.querySelectorAll(".mode-btn").forEach(b => {
+    b.classList.toggle("active", b.dataset.mode === chosenDepth());
+    b.setAttribute("aria-pressed", String(b.dataset.mode === chosenDepth()));
+  });
+}
 document.querySelectorAll(".mode-btn").forEach(btn => {
   btn.addEventListener("click", () => {
-    document.querySelectorAll(".mode-btn").forEach(b => b.classList.toggle("active", b.dataset.mode === btn.dataset.mode));
+    localStorage.setItem(DEPTH_KEY, btn.dataset.mode);
     state.analysisMode = btn.dataset.mode;
+    showDepth();
   });
 });
+state.analysisMode = chosenDepth();
+showDepth();
 
 // Analysis
 function leaveAnalysisToGames() {
@@ -3940,14 +3984,14 @@ function initLandingPageListeners() {
   const aboutBackBtn = $("about-back");
   if (aboutBackBtn) {
     aboutBackBtn.addEventListener("click", () => {
-      window.location.hash = "home";
+      window.location.hash = pageParent();
     });
   }
 
   const contentBackBtn = $("content-back");
   if (contentBackBtn) {
     contentBackBtn.addEventListener("click", () => {
-      window.location.hash = "home";
+      window.location.hash = pageParent();
     });
   }
 
@@ -4289,6 +4333,7 @@ function initAnalyzerExtras() {
   $("btn-reanalyze")?.addEventListener("click", () => {
     if (!state.currentGame) return;
     sessionStorage.removeItem("chessnow_cache_banner_dismissed");
+    state.analysisMode = chosenDepth();
     startAnalysis(state.currentGame, { forceReanalyze: true });
   });
 
@@ -4303,7 +4348,9 @@ function initAnalyzerExtras() {
       console.error("Keeping the PGN in My games failed", err);
       return false; // still worth reviewing
     });
-    if (!kept) startAnalysis(gameFromPgn(text));
+    if (kept) return;
+    state.analysisMode = chosenDepth();
+    startAnalysis(gameFromPgn(text));
   };
 
   $("pgn-analyze-btn")?.addEventListener("click", async () => {
