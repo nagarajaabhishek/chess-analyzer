@@ -495,6 +495,7 @@ function handleHashRouting() {
     if (state.games && state.games.length) {
       showView("view-games");
       window.scrollTo(0, 0);
+      refreshOldGames();
     } else {
       // No list in memory (refresh / deep link) → Local Game Analyzer
       redirectRoute("analysis");
@@ -680,6 +681,7 @@ async function loadGames(opts = {}) {
       throw new Error("No recent games found for this user.");
     }
 
+    const nothingNew = opts.tapped && state.games?.[0]?.url === gamesList[0].url;
     state.username = username;
     state.games = gamesList;
     state.ongoingGames = ongoing;
@@ -697,10 +699,11 @@ async function loadGames(opts = {}) {
     $("header-username").classList.remove("hidden");
 
     renderGames(gamesList, username);
+    if (nothingNew) $("games-sub").textContent += " · Chess.com has no newer finished games. A new game can take a few minutes to appear there.";
     window.HomePage?.gamesLoaded({ username, games: gamesList, ongoing });
     // Push #games so browser Back from a review can return here, unless the
     // visitor opened another page while the games were loading
-    if (window.location.hash === startedOn) goToRoute("games");
+    if (!fromRefresh && window.location.hash === startedOn) goToRoute("games");
   } catch (err) {
     if (fromRefresh && state.games?.length) {
       // Keep the existing list visible; surface a soft error on the games subline.
@@ -721,6 +724,18 @@ async function loadGames(opts = {}) {
     }
   }
 }
+
+const GAMES_FRESH_MS = 30 * 1000; // coming back sooner than this doesn't ask Chess.com again
+
+/** Larger screens: look for new games when the visitor comes back to the list, usually
+    from playing on Chess.com. Phones do the same on their home page (js/home.js). */
+function refreshOldGames() {
+  if (document.hidden || window.innerWidth <= 900 || window.location.hash !== "#games") return;
+  if (!state.username || !state.games?.length) return;
+  if (Date.now() - (state.gamesFetchedAt || 0) > GAMES_FRESH_MS) loadGames({ refresh: true });
+}
+document.addEventListener("visibilitychange", refreshOldGames);
+window.addEventListener("focus", refreshOldGames); // two windows side by side are never hidden
 
 // ══════════════════════════════════════════════════════
 // GAMES LIST VIEW
@@ -3583,7 +3598,7 @@ document.addEventListener("keydown", e => {
 // Home
 $("load-btn").addEventListener("click", () => loadGames());
 $("username-input").addEventListener("keydown", e => { if (e.key === "Enter") loadGames(); });
-$("btn-refresh-games")?.addEventListener("click", () => loadGames({ refresh: true }));
+$("btn-refresh-games")?.addEventListener("click", () => loadGames({ refresh: true, tapped: true }));
 $("logo-btn").addEventListener("click", () => goToRoute("home"));
 $("logo-btn").addEventListener("keydown", e => {
   if (e.key !== "Enter" && e.key !== " ") return;
