@@ -222,10 +222,12 @@ Changes 1 to 5 fix things that are broken or untrue, so do them before any new d
 
 ## 10. Decisions for the owner
 
-| Decision | Recommendation |
+Decided by the owner on 24 December 2026.
+
+| Question | Decision |
 | --- | --- |
-| Replace the Analyze tab and More with Settings? This changes your five-item bar | **Yes** |
-| Should Play stay a main tab while only the phone call works? | **Yes**, as a simple call page. Voice is a main product, and the phone line is its main form |
-| Support iPad in the first release? | **No.** Switch it off until someone designs for it |
-| Should games be included in the phone's own backup? iPhone probably does this now, Android doesn't | **Yes on both**, explained in plain words. Losing a phone should not lose the games. This relaxes your "everything on the device" rule |
-| Build talking to Thara inside the app? | **Not yet.** Get the phone line solid first |
+| Replace the Analyze tab and More with Settings? | **Yes, four tabs:** Home, My games, Play, Settings. Analyze merges into Home. Settings holds the Chess.com player, analysis depth, backup, help and feedback. Phones and apps only |
+| Should Play stay a main tab while only the phone call works? | **Stays**, as a simple call page. The owner was told it stays unless they object, and has not answered it separately |
+| Support iPad in the first release? | **No**, iPhone only for the first App Store release |
+| Should games be included in the phone's own backup? | **Yes on both**, explained in plain words. This relaxes the earlier "everything on the device" rule |
+| Build talking to Thara inside the app? | **Not yet** |

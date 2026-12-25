@@ -162,7 +162,7 @@ window.Widgets = (() => {
 
   async function openReview() {
     const last = saved.review;
-    if (!last) return void goHandled("analysis");
+    if (!last) return void goHandled("home");
     if (state.currentGame && getReviewGameId() === getReviewGameId(last.game) && (state.result || stillAnalysing())) {
       return void goHandled("review");
     }
@@ -175,25 +175,22 @@ window.Widgets = (() => {
   const FETCH_LIMIT_MS = 20000;
   let taps = 0; // a newer tap replaces one that is still loading
 
-  /** Said under the username box, where a failed load is shown too. */
+  /** Said at the top of Home, also when the game couldn't be loaded. */
   function showLoading(text) {
-    let el = $("widget-loading");
-    if (!el) {
-      el = document.createElement("p");
-      el.id = "widget-loading";
-      el.className = "club-note";
-      el.setAttribute("role", "status");
-      $("home-error").before(el);
-    }
-    el.textContent = text;
+    $("widget-loading").textContent = text;
+    $("widget-loading").classList.toggle("hidden", !text);
   }
 
   /** Newest finished Chess.com game: its saved review, or a new one. */
+  let loadingLatest = false; // Home then doesn't ask Chess.com for the same games
   async function openLatest(tap) {
-    goHandled("analysis");
-    showHomeError("");
+    loadingLatest = true;
+    goHandled("home");
     const username = (localStorage.getItem(LAST_USERNAME_KEY) || "").trim();
-    if (!username) return void showLoading("Enter your Chess.com username, then load your games.");
+    if (!username) {
+      loadingLatest = false;
+      return void showLoading("Enter your Chess.com username, then load your games.");
+    }
     $("username-input").value = username;
     showLoading(`Getting the latest finished game for ${username}…`);
 
@@ -208,17 +205,17 @@ window.Widgets = (() => {
     } catch (err) {
       console.warn("Loading the latest Chess.com game failed", err);
       if (tap !== taps) return;
-      showLoading("");
-      showHomeError(/found/i.test(err.message)
+      showLoading(/found/i.test(err.message)
         ? `${err.message}: ${username}`
         : "Couldn't reach Chess.com. Check your internet connection and try again.");
       return;
     } finally {
       clearTimeout(timer);
+      if (tap === taps) loadingLatest = false;
     }
     if (tap !== taps) return;
     showLoading("");
-    if (window.location.hash !== "#analysis") return; // moved on while it loaded
+    if (window.location.hash !== "#home") return; // moved on while it loaded
 
     // The list is ready behind the review's Back button
     if (state.username !== username) state.ongoingGames = [];
@@ -229,7 +226,7 @@ window.Widgets = (() => {
     renderGames(list, username);
 
     const game = list[0];
-    state.analysisMode = reviewedMode(game.url) || state.analysisMode;
+    state.analysisMode = reviewedMode(game.url) || chosenDepth();
     startAnalysis(game);
   }
 
@@ -245,7 +242,8 @@ window.Widgets = (() => {
     const tap = ++taps;
     try {
       closeSheets();
-      if ($("widget-loading")) showLoading("");
+      loadingLatest = false;
+      showLoading("");
       if (route === "latest") {
         if (stillAnalysing() && saved.latest && state.currentGame?.url === saved.latest.url) {
           return void goHandled("review"); // already on it
@@ -258,7 +256,7 @@ window.Widgets = (() => {
         await stopAnalysis();
         if (route === "record") ClubGames.newGame();
         else if (route === "games") goHandled("my-games");
-        else if (route === "analysis") goHandled("analysis");
+        else if (route === "analysis") goHandled("home"); // the old name in widget links
       }
     } catch (err) {
       console.error("Opening from a widget failed", err);
@@ -290,5 +288,6 @@ window.Widgets = (() => {
   return {
     gameSaved: safely(gameSaved), gameRemoved: safely(gameRemoved),
     reviewed: safely(reviewed), gamesLoaded: safely(gamesLoaded),
+    loadingLatest: () => loadingLatest,
   };
 })();
