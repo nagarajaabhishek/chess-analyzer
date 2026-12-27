@@ -14,6 +14,6 @@
   "license": "GPL-3.0-only",
   "type": "commonjs",
   "dependencies": {
-    "stockfish": "^19.0.1"
+    "stockfish": "^19.0.2"
   }
 }
