@@ -11,7 +11,7 @@
 window.HomePage = (() => {
   const KEY = "chessnow_home";
   const FRESH_MS = 30 * 1000; // coming back to Home sooner than this doesn't ask again
-  const SHOWN = 10; // then "Show more" opens the rest
+  const shownAtFirst = () => (Layout.cards ? 20 : 10); // then "Show more" opens the rest
   const TIME = { daily: ["☀️", "Daily"], rapid: ["⏱️", "Rapid"], blitz: ["⚡", "Blitz"], bullet: ["🚀", "Bullet"] };
   const RESULT = { Win: ["＋", "Won"], Loss: ["－", "Lost"], Draw: ["＝", "Draw"] };
 
@@ -47,7 +47,7 @@ window.HomePage = (() => {
       if (!res.ok) return [];
       const stats = await res.json();
       const list = Object.entries(TIME).map(([kind, [icon, name]]) => [icon, name, stats[`chess_${kind}`]?.last?.rating]);
-      list.push(["🧩", "Puzzles, best", stats.tactics?.highest?.rating]);
+      list.push(["🧩", "Puzzle best", stats.tactics?.highest?.rating]);
       return list.filter(([, , rating]) => Number.isFinite(rating));
     } catch (err) {
       console.warn("Could not load ratings:", err);
@@ -112,6 +112,7 @@ window.HomePage = (() => {
     document.querySelector(`.games-tab[data-gamestab="${voice ? "voice" : "chesscom"}"]`).click();
     $("games-title").textContent = voice ? "Your voice games" : "Your stats";
     showGamesNote("");
+    $("stats-more").innerHTML = voice || !Layout.cards ? "" : statsMoreHtml(data.games);
     $("games-sub").textContent = voice ? "" : `${data.username} · last ${data.games.length} games`;
     return true;
   }
@@ -151,6 +152,69 @@ window.HomePage = (() => {
     </button>`;
   }
 
+  /** The same on tablets, as a card with the final position and the opening. */
+  function gameCardHtml(g, i) {
+    const [mark, word] = RESULT[g.result] || ["", ""];
+    const [icon, kind] = TIME[g.time_class] || ["♟", ""];
+    const accuracy = typeof g.player_accuracy === "number" ? `${g.player_accuracy.toFixed(1)}%` : "";
+    const done = !!reviewedMode(g.url);
+    const fen = /\[CurrentPosition "([^"]+)"\]/.exec(g.pgn || "")?.[1];
+    return `
+    <button type="button" class="home-game home-card" data-game="${i}">
+      <span class="mini-board" aria-hidden="true">${miniBoardHtml(fen || START_FEN, g.player_color === "Black")}</span>
+      <span class="home-game-text">
+        <span class="home-game-who"><strong>${escapeHtml(g.opponent)}</strong> (${escapeHtml(g.opponent_rating)})</span>
+        <span class="home-card-result"><span class="home-game-result is-${escapeHtml(g.result)}" aria-hidden="true">${mark}</span>${
+          escapeHtml([word, g.moves ? `${g.moves} moves` : ""].filter(Boolean).join(" · "))}</span>
+        <small class="home-card-opening">${escapeHtml(openingShort(g.opening))}</small>
+        <small class="home-card-when"><span title="${kind}">${icon}</span> ${escapeHtml([g.date, accuracy].filter(Boolean).join(" · "))}</small>
+      </span>
+      <span class="home-game-review${done ? " is-done" : ""}">${done ? "✓" : "★"}<span class="sr-only">${done ? "Open review" : "Review"}</span></span>
+    </button>`;
+  }
+
+  /** Tablets: the rating after each game, and the results in each opening. */
+  function statsMoreHtml(games) {
+    const byKind = Object.groupBy ? Object.groupBy(games, g => g.time_class)
+      : games.reduce((all, g) => ((all[g.time_class] ||= []).push(g), all), {});
+    // One time control only: each has its own rating
+    const [kind, played] = Object.entries(byKind).sort((a, b) => b[1].length - a[1].length)[0] || ["", []];
+    const ratings = played.map(g => Number(g.player_rating)).filter(Number.isFinite).reverse(); // oldest first
+    const parts = [];
+    if (ratings.length > 1) {
+      const low = Math.min(...ratings), high = Math.max(...ratings), W = 600, H = 220;
+      const points = ratings.map((r, i) => [
+        i / (ratings.length - 1) * W,
+        H - (r - low) / (high - low || 1) * H,
+      ].map(n => n.toFixed(1)));
+      const now = ratings[ratings.length - 1];
+      parts.push(`<div class="kpi-card stats-card">
+        <h3>${(TIME[kind] || ["", kind])[1]} rating <small>last ${ratings.length} games</small></h3>
+        <div class="stats-graph" role="img" aria-label="From ${ratings[0]} to ${now}. Lowest ${low}, highest ${high}.">
+          <span>${high}</span><span>${low}</span>
+          <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><polyline points="${points.map(p => p.join(",")).join(" ")}"/></svg>
+        </div>
+        <p>Now <strong>${now}</strong></p>
+      </div>`);
+    }
+    const openings = new Map();
+    for (const g of games) {
+      const name = openingFamily(g.opening);
+      const row = openings.get(name) || { Win: 0, Draw: 0, Loss: 0, n: 0 };
+      row[g.result]++;
+      row.n++;
+      openings.set(name, row);
+    }
+    const rows = [...openings].sort((a, b) => b[1].n - a[1].n).slice(0, 7);
+    if (rows.length) parts.push(`<div class="kpi-card stats-card">
+        <h3>Openings <small>won · drawn · lost</small></h3>
+        <ul class="stats-openings">${rows.map(([name, row]) => `<li>
+          <span>${escapeHtml(name)}</span><span>${row.Win} · ${row.Draw} · ${row.Loss}</span>
+          <span class="stats-bar" aria-hidden="true">${["Win", "Draw", "Loss"].map(r => `<i class="is-${r}" style="flex:${row[r]}"></i>`).join("")}</span></li>`).join("")}</ul>
+      </div>`);
+    return parts.join("");
+  }
+
   function section(id, items, html) {
     $(id).classList.toggle("hidden", !items.length);
     $(id).querySelector("[data-items]").innerHTML = items.map(html).join("");
@@ -164,8 +228,8 @@ window.HomePage = (() => {
     $("home-player").classList.toggle("hidden", !username);
     section("home-ratings", shown?.ratings || [], ratingHtml);
     $("home-ratings").classList.toggle("hidden", !shown); // it also leads to the statistics
-    section("home-history", (shown?.games || []).slice(0, expanded ? undefined : SHOWN), gameHtml);
-    $("home-more").classList.toggle("hidden", expanded || !(shown?.games.length > SHOWN));
+    section("home-history", (shown?.games || []).slice(0, expanded ? undefined : shownAtFirst()), Layout.cards ? gameCardHtml : gameHtml);
+    $("home-more").classList.toggle("hidden", expanded || !(shown?.games.length > shownAtFirst()));
     $("home-refresh").disabled = !!loading;
     $("home-refresh").textContent = loading ? "Refreshing…" : "Refresh";
     const note = problem ? `${problem}${shown ? " These are the games from last time." : ""}`
@@ -201,6 +265,7 @@ window.HomePage = (() => {
       const row = e.target.closest("[data-game]");
       if (row) review(Number(row.dataset.game));
     });
+    document.addEventListener("cardschange", render);
     // Phones keep the app open in the background for days, so look again on the way back
     document.addEventListener("visibilitychange", () => { if (!document.hidden) show(); });
     show();

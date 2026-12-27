@@ -200,7 +200,7 @@ function renderMobileHome() {
   $("continue-review-black").textContent = game.black || "Black";
   const moves = Math.ceil(chess.history().length / 2);
   $("continue-review-info").textContent =
-    [game.opening, `${moves} ${moves === 1 ? "move" : "moves"}`].filter(Boolean).join(" · ");
+    [openingShort(game.opening), `${moves} ${moves === 1 ? "move" : "moves"}`].filter(Boolean).join(" · ");
 }
 
 function continueLastReview() {
@@ -778,10 +778,16 @@ window.addEventListener("focus", refreshOldGames); // two windows side by side a
 // GAMES LIST VIEW
 // ══════════════════════════════════════════════════════
 
+/** Chess.com's names end in moves, as in "Sicilian Defense 2.Nf3 D6 3.Bc4". */
+function openingShort(name) {
+  return String(name || "").replace(/\s+/g, " ").replace(/ \d+\..*$/, "").replace(/\.{3}.*$/, "").trim();
+}
+
 function openingFamily(name) {
   if (!name || name === "Unknown Opening") return "Unknown";
-  // Keep the first meaningful chunk so variations collapse together.
-  return name.replace(/\s+/g, " ").trim().split(" ").slice(0, 4).join(" ");
+  // Up to "Defense", "Game" and so on, so an opening's variations count together
+  const short = openingShort(name);
+  return /^.+?\b(Defense|Defence|Opening|Game|Gambit|Attack|System)\b/.exec(short)?.[0] || short.split(" ").slice(0, 4).join(" ");
 }
 
 function finishBucket(game) {

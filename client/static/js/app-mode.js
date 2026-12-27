@@ -12,11 +12,17 @@ window.IS_APP = !!window.Capacitor?.isNativePlatform?.();
 window.Layout = {
   get tabs() { return window.IS_APP || window.innerWidth <= 900; },
   get stacked() { return window.innerWidth <= 900 || (window.IS_APP && window.innerHeight > window.innerWidth); },
+  /** A tablet: lists show their games as cards with a board. */
+  get cards() { return this.tabs && window.innerWidth >= 700; },
   apply() {
     const { classList } = document.documentElement;
     classList.toggle("is-app", window.IS_APP);
     classList.toggle("tabs", window.Layout.tabs);
     classList.toggle("stacked", window.Layout.stacked);
+    // An iPad app made narrower or wider: the lists draw themselves again
+    const { cards } = window.Layout;
+    if (cards !== this.hadCards && this.hadCards !== undefined) document.dispatchEvent(new Event("cardschange"));
+    this.hadCards = cards;
   },
 };
 
@@ -36,5 +42,5 @@ window.ReviewButtons = {
 
 window.Layout.apply();
 window.ReviewButtons.apply();
-window.addEventListener("resize", window.Layout.apply); // first, so later listeners measure the new layout
-document.addEventListener("DOMContentLoaded", window.Layout.apply); // the width can be wrong this early
+window.addEventListener("resize", () => window.Layout.apply()); // first, so later listeners measure the new layout
+document.addEventListener("DOMContentLoaded", () => window.Layout.apply()); // the width can be wrong this early

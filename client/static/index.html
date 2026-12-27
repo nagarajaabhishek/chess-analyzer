@@ -419,6 +419,7 @@
     </h1>
     <p id="widget-loading" class="club-note hidden" role="status"></p>
 
+    <div class="home-side"> <!-- its own column beside the games on wide tablets -->
     <button type="button" id="btn-continue-review" class="home-continue hidden">
       <span id="continue-review-board" class="mini-board" aria-hidden="true"></span>
       <span class="home-continue-text">
@@ -437,9 +438,10 @@
     </div>
     <p id="home-note" class="club-note hidden" role="status"></p>
     <button type="button" id="home-retry" class="btn-ghost btn-small hidden">Try again</button>
+    </div>
     <div class="home-section hidden" id="home-history">
       <h2>Game history <button type="button" id="home-refresh">Refresh</button></h2>
-      <div data-items></div>
+      <div class="home-games" data-items></div>
       <button type="button" id="home-more" class="home-more">Show more</button>
     </div>
   </section>
@@ -798,17 +800,29 @@
       <a href="tel:+14243776693" class="btn btn-primary play-call-link">📞 Call +1 (424) 377-6693</a>
       <p>You need no account. Your phone company's normal call rates apply, and the line takes calls from the US and Canada.</p>
     </div>
-    <!-- Tablets have room for the main phrases (style.css); phones keep the link -->
-    <div class="bot-selector-card play-phrases">
+    <!-- Tablets have room for these two (style.css); phones keep the link -->
+    <div class="bot-selector-card play-tablet">
+      <h3>How a call goes</h3>
+      <ol class="play-steps">
+        <li>Call, and listen for whose move it is.</li>
+        <li>Say your move. If Thara isn't sure, she reads it back: say "yes" or "no".</li>
+        <li>Thara plays her move and says it aloud.</li>
+        <li>Carry on until the game ends, or say "resign".</li>
+      </ol>
+    </div>
+    <div class="bot-selector-card play-tablet play-phrases">
       <h3>What you can say</h3>
       <dl class="game-facts">
         <div><dt>A move</dt><dd>"Knight to f3"</dd></div>
         <div><dt>A capture</dt><dd>"Knight takes e5"</dd></div>
         <div><dt>Castling</dt><dd>"Castle kingside"</dd></div>
         <div><dt>Your pieces</dt><dd>"Repeat position"</dd></div>
+        <div><dt>The other side's pieces</dt><dd>"Opponent's pieces"</dd></div>
         <div><dt>One square</dt><dd>"What's on e4?"</dd></div>
         <div><dt>The last move</dt><dd>"Last move"</dd></div>
+        <div><dt>Whose turn it is</dt><dd>"Whose turn"</dd></div>
         <div><dt>Take back a move</dt><dd>"Takeback"</dd></div>
+        <div><dt>Offer a draw</dt><dd>"Draw"</dd></div>
       </dl>
     </div>
     <a href="#voice-commands" class="home-pgn-toggle">Everything you can say
@@ -931,6 +945,8 @@
         <div id="kpi-finish" class="kpi-value kpi-value-sm">—</div>
       </div>
     </div>
+
+    <div id="stats-more" class="stats-more"></div> <!-- tablets: js/home.js -->
 
     <!-- Games List Container -->
     <div class="games-list-container">

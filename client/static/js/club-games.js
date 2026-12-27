@@ -747,10 +747,26 @@ window.ClubGames = (() => {
     });
   }
 
+  // The boards on the cards: playing a whole game takes a while, so only the first ones and those scrolled to, and once
+  const lastBoards = new Map();
+  let boardsInSight;
+  function drawBoard(target) {
+    const g = list.find(one => one.id === target.dataset.board);
+    if (!g || g.damaged) return;
+    const key = `${g.id} ${g.board} ${g.sans.join(" ")}`;
+    if (!lastBoards.has(key)) {
+      const chess = new Chess();
+      g.sans.forEach(san => chess.move(san));
+      lastBoards.set(key, miniBoardHtml(chess.fen(), g.board === "black"));
+    }
+    target.innerHTML = lastBoards.get(key);
+  }
+
   function renderList() {
     const query = $("my-games-search").value.trim().toLowerCase();
     const shown = list.filter(g => `${g.white} ${g.black} ${g.event} ${g.date} ${shownDate(g.date)} ${g.description}`.toLowerCase().includes(query));
     $("my-games-export").disabled = !list.some(g => !g.damaged);
+    $("my-games-list").classList.toggle("few", list.length <= 6); // larger boards
     $("my-games-list").innerHTML = shown.map(g => {
       const moves = Math.ceil(g.sans.length / 2);
       const info = g.damaged ? "This file can't be read" : [
@@ -761,6 +777,7 @@ window.ClubGames = (() => {
       const names = escapeHtml(`${g.white} vs ${g.black}`);
       return `<div class="my-game">
         <button type="button" class="my-game-open" data-open="${id}" ${g.damaged ? "disabled" : ""}>
+          ${Layout.cards ? `<span class="mini-board" data-board="${id}" aria-hidden="true"></span>` : ""}
           <strong>${names}</strong><span>${escapeHtml(info)}</span>
           ${g.description ? `<span>${escapeHtml(g.description)}</span>` : ""}
         </button>
@@ -772,6 +789,14 @@ window.ClubGames = (() => {
         <p>Write down a game as you play it, or import one you already have.</p>
         <button type="button" class="btn btn-primary" data-start>Record a game</button>
       </div>`}`;
+    boardsInSight?.disconnect();
+    if (!Layout.cards) return;
+    boardsInSight = new IntersectionObserver((entries, observer) => entries.forEach(({ isIntersecting, target }) => {
+      if (!isIntersecting) return;
+      observer.unobserve(target);
+      drawBoard(target);
+    }), { rootMargin: "300px" });
+    $("my-games-list").querySelectorAll("[data-board]").forEach((board, i) => (i < 12 ? drawBoard(board) : boardsInSight.observe(board)));
   }
 
   async function remove(id) {
@@ -863,6 +888,7 @@ window.ClubGames = (() => {
     $("btn-home-record").addEventListener("click", newGame);
     $("my-games-new").addEventListener("click", newGame);
     $("my-games-search").addEventListener("input", renderList);
+    document.addEventListener("cardschange", renderList);
     $("my-games-export").addEventListener("click", exportAll);
     $("my-games-list").addEventListener("click", e => {
       const btn = e.target.closest("button");
