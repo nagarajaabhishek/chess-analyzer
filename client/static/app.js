@@ -250,7 +250,7 @@ function restoreActiveReview() {
   return true;
 }
 
-// The seven move labels: ReviewMath.classifyMove() decides which one a move gets.
+// Seven labels that judge a move, from ReviewMath.classifyMove(), and Book for known opening theory.
 // `badge` = board disc glyph · `emoji` = move-list / review markers
 const CLS = {
   brilliant:  { label: "Brilliant",  color: "#1fcac4", badge: "!!", emoji: "💎" },
@@ -258,6 +258,7 @@ const CLS = {
   tricky:     { label: "Tricky",     color: "#a78bfa", badge: "!?", emoji: "🪤" },
   best:       { label: "Best",       color: "#5e9c3f", badge: "★",  emoji: "⭐" },
   good:       { label: "Good",       color: "#95b03a", badge: "✓",  emoji: "✅" },
+  book:       { label: "Book",       color: "#b08d57", badge: "📖", emoji: "📖" },
   mistake:    { label: "Mistake",    color: "#e6912c", badge: "?",  emoji: "❓" },
   blunder:    { label: "Blunder",    color: "#c9433b", badge: "??", emoji: "💥" },
 };
@@ -266,7 +267,7 @@ const CLS_ORDER = Object.keys(CLS);
 // Moves the "Next mistake" button stops on
 const ERROR_CLS = new Set(["mistake", "blunder"]);
 // Routine moves — their emoji is dimmed in move lists so key moments stand out
-const QUIET_CLS = new Set(["best", "good"]);
+const QUIET_CLS = new Set(["best", "good", "book"]);
 const LOADING_LABEL = "Analysing your game…";
 
 // ── View helpers ───────────────────────────────────────
@@ -2150,7 +2151,7 @@ function rateExploredMove(move) {
   if (!before || !move.scored) return;
   const best = before[0];
   const parent = getParentMove();
-  const { cls, isBest } = ReviewMath.labelMove(move, before, parent ? parent.fen : START_FEN, parent?.uci, Chess);
+  const { cls, isBest } = ReviewMath.labelMove(move, before, parent ? parent.fen : START_FEN, parent?.uci, Chess, ERROR_CLS.has(displayCls(parent)));
   move.quality = cls;
   move.is_best = isBest;
   move.best_uci = isBest ? null : best.uci;
@@ -2291,6 +2292,11 @@ function updateCoachBubble() {
     case "best":
       comment = `${sanText} was the best move.`;
       break;
+    case "book": {
+      const opening = Openings.name([move.fen]);
+      comment = `${sanText} is a book move, known opening theory.` + (opening ? ` <b>${escapeHtml(opening)}</b>` : "");
+      break;
+    }
     case "good":
       comment = `${sanText} is a good move.` + (move.best_san ? ` <b>${move.best_san}</b> was a little better.` : "");
       break;
@@ -3856,6 +3862,12 @@ function pgnResult(tag, pgnText, chess) {
     (chess.in_checkmate() ? (chess.turn() === "w" ? "0-1" : "1-0") : "*");
 }
 
+/** What the moves themselves are called, whatever the game file says. */
+function openingName(moves) {
+  const chess = new Chess();
+  return Openings.name(moves.map(move => (chess.move(move), chess.fen())));
+}
+
 function gameFromPgn(source) {
   const pgnText = normalizePgn(source);
   const chess = new Chess();
@@ -3867,7 +3879,7 @@ function gameFromPgn(source) {
   const black = headers.Black || "Black";
   assertStandardStart(chess);
   const result = pgnResult(headers.Result, pgnText, chess);
-  let opening = headers.Opening || headers.ECO || "Custom PGN";
+  let opening = headers.Opening || headers.ECO || "";
   if (headers.ECOUrl) {
     try {
       opening = headers.ECOUrl.split("/").pop().replace(/-/g, " ");
@@ -3875,6 +3887,7 @@ function gameFromPgn(source) {
   }
   const history = chess.history({ verbose: true });
   if (!history.length) throw new Error("PGN has no moves to analyse.");
+  opening = openingName(history) || opening || "Custom PGN";
 
   // Prefer White as the "player" unless a known username matches Black
   const uname = (state.username || "").toLowerCase();
