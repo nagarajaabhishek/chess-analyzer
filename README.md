@@ -13,7 +13,7 @@
 | Platform | Status |
 |----------|--------|
 | Web | Run it locally with the steps below |
-| iPhone | [chessnow-ios](https://github.com/nagarajaabhishek/chessnow-ios): build it with Xcode. Not on the App Store yet |
+| iPhone and iPad | [chessnow-ios](https://github.com/nagarajaabhishek/chessnow-ios): build it with Xcode. Not on the App Store yet |
 | Android | [chessnow-android](https://github.com/nagarajaabhishek/chessnow-android): app in development |
 
 ## What does use the internet

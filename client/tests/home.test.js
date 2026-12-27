@@ -25,9 +25,10 @@ async function openHome() {
   let everyMinute;
   class Clock extends Date { static now() { return now; } }
   const window = { innerWidth: 390, location: { hash: "#home" } };
+  window.Layout = { get tabs() { return window.innerWidth <= 900; } };
   const document = { hidden: false, addEventListener: (name, fn) => { listeners[name] = fn; } };
   const context = vm.createContext({
-    window, document, console,
+    window, Layout: window.Layout, document, console,
     Date: Clock,
     setInterval: fn => { everyMinute = fn; },
     LAST_USERNAME_KEY: "user",

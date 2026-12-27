@@ -14,8 +14,9 @@ const app = read("app.js");
 function router(width, hash) {
   const opened = [];
   const window = { innerWidth: width, location: { hash }, scrollTo() {}, SettingsPage: { show: () => opened.push("settings") } };
+  window.Layout = { get tabs() { return window.innerWidth <= 900; } };
   const context = vm.createContext({
-    window, state: {}, analysisInProgress: false,
+    window, Layout: window.Layout, state: {}, analysisInProgress: false,
     history: { replaceState: (a, b, to) => { window.location.hash = to; } },
     document: { querySelectorAll: () => [], getElementById: () => null },
     renderMobileHome() {}, refreshPlayLobby() {},

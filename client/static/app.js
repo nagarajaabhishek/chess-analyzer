@@ -250,27 +250,23 @@ function restoreActiveReview() {
   return true;
 }
 
-// Classification display config (Chess.com-aligned)
+// The seven move labels: ReviewMath.classifyMove() decides which one a move gets.
 // `badge` = board disc glyph · `emoji` = move-list / review markers
-// Prefer symbol badges on the board; use badgeKind:"emoji" only when needed (book).
 const CLS = {
-  brilliant:  { label: "Brilliant",  color: "#1fcac4", symbol: "!!", badge: "!!", emoji: "💎" },
-  great:      { label: "Great",      color: "#3b9ac8", symbol: "!",  badge: "!",  emoji: "🔥" },
-  best:       { label: "Best",       color: "#5e9c3f", symbol: "★",  badge: "★",  emoji: "⭐" },
-  excellent:  { label: "Excellent",  color: "#75b847", symbol: "👍", badge: "👍", emoji: "👍", badgeKind: "emoji" },
-  good:       { label: "Good",       color: "#95b03a", symbol: "✓",  badge: "✓",  emoji: "✅" },
-  book:       { label: "Book",       color: "#a38b5c", symbol: "📖", badge: "📖", emoji: "📖", badgeKind: "emoji" },
-  inaccuracy: { label: "Inaccuracy", color: "#e0b029", symbol: "?!", badge: "?!", emoji: "⚠️" },
-  mistake:    { label: "Mistake",    color: "#e6912c", symbol: "?",  badge: "?",  emoji: "❓" },
-  miss:       { label: "Miss",       color: "#c75c8a", symbol: "✖",  badge: "✕",  emoji: "❌" },
-  blunder:    { label: "Blunder",    color: "#c9433b", symbol: "??", badge: "??", emoji: "💥" },
+  brilliant:  { label: "Brilliant",  color: "#1fcac4", badge: "!!", emoji: "💎" },
+  great:      { label: "Great",      color: "#3b9ac8", badge: "!",  emoji: "🔥" },
+  tricky:     { label: "Tricky",     color: "#a78bfa", badge: "!?", emoji: "🪤" },
+  best:       { label: "Best",       color: "#5e9c3f", badge: "★",  emoji: "⭐" },
+  good:       { label: "Good",       color: "#95b03a", badge: "✓",  emoji: "✅" },
+  mistake:    { label: "Mistake",    color: "#e6912c", badge: "?",  emoji: "❓" },
+  blunder:    { label: "Blunder",    color: "#c9433b", badge: "??", emoji: "💥" },
 };
 // Display order for the review summary table (best → worst)
-const CLS_ORDER = ["brilliant", "great", "best", "excellent", "good", "book", "inaccuracy", "mistake", "miss", "blunder"];
+const CLS_ORDER = Object.keys(CLS);
 // Moves the "Next mistake" button stops on
-const ERROR_CLS = new Set(["inaccuracy", "mistake", "miss", "blunder"]);
+const ERROR_CLS = new Set(["mistake", "blunder"]);
 // Routine moves — their emoji is dimmed in move lists so key moments stand out
-const QUIET_CLS = new Set(["best", "excellent", "good", "book"]);
+const QUIET_CLS = new Set(["best", "good"]);
 const LOADING_LABEL = "Analysing your game…";
 
 // ── View helpers ───────────────────────────────────────
@@ -429,7 +425,7 @@ const TABS = ["#home", "#my-games", "#play", "#settings"]; // the phone menu bar
 let lastTab = "#settings";
 
 /** Where Back goes from the FAQ, a guide or About: on phones the tab it was opened from. */
-const pageParent = () => (window.innerWidth <= 900 ? lastTab : "#home").slice(1);
+const pageParent = () => (Layout.tabs ? lastTab : "#home").slice(1);
 
 /** The phone tab that a page belongs to. */
 function tabOf(hash) {
@@ -461,7 +457,7 @@ function handleHashRouting() {
   renderMobileHome();
 
   // Phones have no Analyze page: Home has its forms and Settings its choices
-  const phone = window.innerWidth <= 900;
+  const phone = Layout.tabs;
   if (phone && (hash === "#analysis" || hash === "#section-analysis")) return redirectRoute("home");
   if (!phone && hash === "#settings") return redirectRoute("analysis");
 
@@ -516,15 +512,15 @@ function handleHashRouting() {
     showView("view-home");
     $("section-analysis")?.scrollIntoView();
     // Phones: focusing would throw the keyboard over the page
-    if (window.innerWidth > 900) $("username-input")?.focus({ preventScroll: true });
-  } else if (hash === "#games" && window.innerWidth <= 900) {
+    if (!Layout.tabs) $("username-input")?.focus({ preventScroll: true });
+  } else if (hash === "#games" && Layout.tabs) {
     redirectRoute("home"); // phones have one list of games, on Home
   } else if (hash === "#voice-games" && window.IS_APP) {
     redirectRoute("play"); // needs a sign-in, which the apps can't do
   } else if (hash === "#stats" || hash === "#voice-games") {
     // Phones only: two parts of the games page without its list
     if (!window.HomePage) return; // page just opened: js/home.js comes back here when it has loaded
-    if (window.innerWidth > 900 || !window.HomePage?.showPart(hash)) redirectRoute("games");
+    if (!Layout.tabs || !window.HomePage?.showPart(hash)) redirectRoute("games");
     else window.scrollTo(0, 0);
   } else if (hash === "#games") {
     if (state.games && state.games.length) {
@@ -770,7 +766,7 @@ const GAMES_FRESH_MS = 30 * 1000; // coming back sooner than this doesn't ask Ch
 /** Larger screens: look for new games when the visitor comes back to the list, usually
     from playing on Chess.com. Phones do the same on their home page (js/home.js). */
 function refreshOldGames() {
-  if (document.hidden || window.innerWidth <= 900 || window.location.hash !== "#games") return;
+  if (document.hidden || Layout.tabs || window.location.hash !== "#games") return;
   if (!state.username || !state.games?.length) return;
   if (Date.now() - (state.gamesFetchedAt || 0) > GAMES_FRESH_MS) loadGames({ refresh: true });
 }
@@ -1191,6 +1187,12 @@ function cancelRunningAnalysis() {
 // ══════════════════════════════════════════════════════
 
 function renderAnalysis(result) {
+  // A review saved with older labels: its engine lines are all there, so no new analysis is needed
+  if (result.labels !== ReviewMath.LABELS_VERSION) {
+    ReviewMath.labelReview(result, Chess);
+    state.result = result;
+    persistReviewCache();
+  }
   state.result = result;
   ClubGames.addLines(state.currentGame, result);
 
@@ -1255,8 +1257,9 @@ function renderAnalysis(result) {
   renderReviewTable("mob-review-table", result);
 
   // Populate mobile game review metadata
+  renderReviewInsights(result);
   if ($("mob-info-opening")) $("mob-info-opening").textContent = result.opening || g.opening || "Unknown Opening";
-  if ($("mob-info-result")) $("mob-info-result").textContent = !g.result || g.result === "*" ? "Unfinished" : g.result;
+  if ($("mob-info-result")) $("mob-info-result").textContent = resultInWords(g, result);
   if ($("mob-info-moves")) $("mob-info-moves").textContent = Math.ceil(result.moves.length / 2);
 
   // ── Board ─────────────────────────────────────────────
@@ -1337,6 +1340,15 @@ function renderReviewTable(elId, result) {
       </div>`)
     .join("");
 
+  const [whiteRating, blackRating] = ["white", "black"].map(color =>
+    ReviewMath.gameRating(result, color, state.currentGame?.[`${color}_rating`]));
+  const ratingRow = whiteRating || blackRating ? `
+    <div class="rt-row rt-acc" title="How strong the play in this one game was. An estimate, not a real rating.">
+      <span class="rt-acc-val">${whiteRating || "–"}</span>
+      <span class="rt-cls rt-acc-label">Game rating</span>
+      <span class="rt-acc-val">${blackRating || "–"}</span>
+    </div>` : "";
+
   el.innerHTML = `
     <div class="rt-head">
       <div class="rt-player">
@@ -1353,8 +1365,53 @@ function renderReviewTable(elId, result) {
       <span class="rt-cls rt-acc-label">Accuracy</span>
       <span class="rt-acc-val">${result.black_accuracy}%</span>
     </div>
+    ${ratingRow}
     ${rows}`;
 }
+
+/** "White won", "Draw" or "Unfinished", whichever way the game's source writes it. */
+function resultInWords(game, result) {
+  const score = [game.result, result.result].find(text => /^(1-0|0-1|1\/2-1\/2)$/.test(text));
+  if (score) return score === "1-0" ? "White won" : score === "0-1" ? "Black won" : "Draw";
+  if (game.result === "Draw") return "Draw";
+  if (game.result !== "Win" && game.result !== "Loss") return "Unfinished";
+  return (game.result === "Win") === (game.player_color !== "Black") ? "White won" : "Black won";
+}
+
+/** Under the table: the move that turned the game, and one habit worth changing. */
+function renderReviewInsights(result) {
+  const color = (state.currentGame?.player_color || "White").toLowerCase();
+  const { turn, habit } = ReviewMath.insights(result.moves, color);
+  const name = side => (side === "white" ? result.white_player : result.black_player);
+  // Built from text, not HTML: player names come from pasted games
+  const node = (tag, cls, ...children) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    el.append(...children);
+    return el;
+  };
+  document.querySelectorAll(".review-insights").forEach(el => {
+    el.classList.toggle("hidden", !turn && !habit);
+    el.replaceChildren();
+    if (turn) {
+      const { move } = turn;
+      const box = node("button", "insight",
+        node("span", "insight-title", "Turning point"),
+        node("span", "", `${CLS[move.cls].emoji} `,
+          node("b", "", `${move.move_num}${move.color === "white" ? "." : "..."} ${move.san}`),
+          `: ${name(move.color)}'s winning chances went from ${turn.before}% to ${turn.after}%.`));
+      box.type = "button";
+      box.dataset.move = turn.index;
+      el.append(box);
+    }
+    if (habit) el.append(node("div", "insight",
+      node("span", "insight-title", `Worth working on: ${name(color)}`), node("span", "", habit)));
+  });
+}
+document.addEventListener("click", e => {
+  const move = e.target.closest?.(".insight[data-move]");
+  if (move) goToMainLineMove(Number(move.dataset.move));
+});
 
 // One-line recap shown in the coach bubble at the start position
 function reviewSummaryHtml() {
@@ -1364,7 +1421,7 @@ function reviewSummaryHtml() {
   // start position; accuracy already sits beside each player's name.
   const errors = r.moves.filter(m => ERROR_CLS.has(m.cls)).length;
   return errors
-    ? `<b>${errors} move${errors === 1 ? "" : "s"}</b> worth a second look. Step through, or jump to the next mistake.`
+    ? `<b>${errors} move${errors === 1 ? "" : "s"}</b> worth a second look. Step through the moves, or tap one.`
     : "A clean game — nothing flagged. Step through the moves to see why.";
 }
 
@@ -1405,13 +1462,15 @@ function getBoardSize() {
     ? evalWidth + px(getComputedStyle(boardRow).columnGap) // eval bar + gap to the board
     : 52;
 
-  const isMobile = window.innerWidth <= 900;
+  const isMobile = Layout.stacked;
   if (isMobile) {
-    const widthFit = Math.max(240, Math.min(Math.floor(layoutInner - evalBar), 480));
+    const tablet = window.innerWidth >= 700;
+    const widthFit = Math.max(240, Math.min(Math.floor((tablet ? window.innerWidth - 32 : layoutInner) - evalBar), tablet ? 960 : 480));
 
     // Short phones / landscape: keep the whole board, the coach and a row of moves clear of the
     // docked buttons — but never below 236px, where the page scrolls instead.
-    const UNDER_BOARD = 194; // player, best line, two lines of coach, one row of moves
+    // player, best line, two lines of coach, and one row of moves (six on tablets)
+    const UNDER_BOARD = tablet ? 370 : 194;
     const actionBar = document.getElementById("mobile-action-bar");
     if (!boardRow || !actionBar || !actionBar.offsetHeight) return widthFit;
     const aboveBoard = boardRow.getBoundingClientRect().top + window.scrollY; // top bar + player
@@ -1449,9 +1508,12 @@ function resizeAnalysisBoard() {
   state.board.resize();
   const evalWrap = document.querySelector(".eval-bar-wrap");
   if (evalWrap) evalWrap.style.height = size + "px";
+  // Tablets held upright: everything under the board is as wide as the board and its score bar
+  const column = Layout.stacked && window.innerWidth >= 700 ? `${size + (evalWrap?.offsetWidth || 0) + 2}px` : "";
+  document.documentElement.style.setProperty("--review-column", column);
 
   // Lock sidebar to board-column height so only the moves subsection scrolls
-  const isMobile = window.innerWidth <= 900;
+  const isMobile = Layout.stacked;
   const rightCol = document.querySelector(".right-col");
   const boardCol = document.querySelector(".board-col");
   if (rightCol && boardCol) {
@@ -1480,13 +1542,13 @@ function sizeMobileMoves() {
   const list = $("mobile-moves-list");
   const dock = $("mobile-action-bar");
   if (!list) return;
-  if (window.innerWidth > 900 || !dock?.offsetHeight) {
+  if (!Layout.stacked || !dock?.offsetHeight) {
     list.style.height = "";
     return;
   }
   const scroller = $("view-analysis").scrollTop + window.scrollY;
   const top = list.getBoundingClientRect().top + scroller;
-  const room = dock.getBoundingClientRect().top - top - 6;
+  const room = dock.getBoundingClientRect().top - top - 18; // the strip above the buttons, and a gap
   const height = `${Math.round(Math.max(40, Math.min(room, 260)))}px`; // 40: one row
   if (list.style.height === height) return;
   list.style.height = height;
@@ -2084,26 +2146,10 @@ function recordLiveScore(fen, cp, score, lines) {
 function rateExploredMove(move) {
   const before = linesBeforeCurrentMove();
   if (!before || !move.scored) return;
-  const isWhite = move.color === "white";
-  const sign = isWhite ? 1 : -1;
-  const isMate = cp => cp >= 9000; // ReviewMath scores a forced mate at ~10000
-  const wp = cp => ReviewMath.winPercentForSide(cp, isWhite);
   const best = before[0];
-  const isBest = move.uci === best.uci;
   const parent = getParentMove();
-  const beforeBoard = new Chess(parent ? parent.fen : START_FEN);
-
-  move.quality = ReviewMath.classifyMove({
-    beforeWP: wp(best.cp),
-    afterWP: wp(move.eval_cp),
-    isBest,
-    onlyMoveGap: before[1] ? wp(best.cp) - wp(before[1].cp) : 0,
-    sacrificed: ReviewMath.isMaterialSacrifice(beforeBoard, new Chess(move.fen), isWhite),
-    opponentJustBlundered: !!parent && displayCls(parent) === "blunder",
-    // No plyIndex: "book" is only a guess from the move number, not real theory
-    missedMate: isMate(sign * best.cp) && !isMate(sign * move.eval_cp) && !isBest,
-    allowedMate: isMate(-sign * move.eval_cp) && !isMate(-sign * best.cp),
-  });
+  const { cls, isBest } = ReviewMath.labelMove(move, before, parent ? parent.fen : START_FEN, parent?.uci, Chess);
+  move.quality = cls;
   move.is_best = isBest;
   move.best_uci = isBest ? null : best.uci;
   move.best_san = isBest ? null : best.san;
@@ -2231,35 +2277,25 @@ function updateCoachBubble() {
   const sanText = `<b>${move.san}</b>`;
   let comment = "";
   switch (move.cls) {
-    case "book":
-      comment = `${sanText} is standard book opening theory. You're following established lines.`;
-      break;
     case "brilliant":
-      comment = `Brilliant! ${sanText} finds a striking idea — Stockfish loves it.`;
+      comment = `Brilliant! ${sanText} gives up a piece, and it works.`;
       break;
     case "great":
-      comment = `Great find! ${sanText} was essentially the only good move.`;
+      comment = `Great find! ${sanText} was the only good move.`;
+      break;
+    case "tricky":
+      comment = `Tricky! ${sanText} isn't the engine's first choice, but there is only one good answer to it.`;
       break;
     case "best":
-      comment = `Excellent play! ${sanText} was the best move in this position.`;
-      break;
-    case "excellent":
-      comment = `${sanText} is an excellent move! You're keeping a strong position.`;
+      comment = `${sanText} was the best move.`;
       break;
     case "good":
-      comment = `${sanText} is a solid move, keeping the game balanced.`;
-      break;
-    case "inaccuracy":
-      comment = `${sanText} is an inaccuracy.` + (move.best_san ? ` The best move was <b>${move.best_san}</b>.` : "");
+      comment = `${sanText} is a good move.` + (move.best_san ? ` <b>${move.best_san}</b> was a little better.` : "");
       break;
     case "mistake":
-      comment = `${sanText} is a mistake.` + (move.best_san ? ` The best move was <b>${move.best_san}</b>.` : "");
-      break;
-    case "miss":
-      comment = `Missed chance. ${sanText} lets the opponent off the hook.` + (move.best_san ? ` Punish with <b>${move.best_san}</b>.` : "");
-      break;
     case "blunder":
-      comment = `${sanText} is a blunder!` + (move.best_san ? ` The best move was <b>${move.best_san}</b>.` : "");
+      comment = (move.missed ? `Missed chance: ${sanText} lets the opponent off the hook.` : `${sanText} is a ${move.cls}.`)
+        + (move.best_san ? ` The best move was <b>${move.best_san}</b>.` : "");
       break;
     default:
       comment = `You played ${sanText}. Stockfish evaluates this position at ${move.eval_str}.`;
@@ -2306,6 +2342,9 @@ function updateReviewActions() {
     const btn = $(id);
     if (btn) btn.textContent = label;
   });
+  // Without the Next mistake button, this one is only there to leave a side line
+  $("btn-mobile-next-key").classList.toggle("back-to-game", label === "Back to game");
+  sizeMobileMoves();
 
   // Retry steps back so you can try a better move — only meaningful on an error
   // or on a move you just tried yourself.
@@ -2536,9 +2575,7 @@ function applyEndGameKingHighlights() {
 
 /** Dark text on bright/warm discs; white on deeper greens/reds/blues. */
 function clsBadgeContrast(cls) {
-  return (cls === "inaccuracy" || cls === "book")
-    ? "#110c07"
-    : "#ffffff";
+  return cls === "tricky" ? "#110c07" : "#ffffff";
 }
 
 function hexToRgba(hex, alpha) {
@@ -2587,16 +2624,15 @@ function highlightSquares(uci, cls) {
   if (toEl && CLS[cls]) {
     const info = CLS[cls];
     const badge = document.createElement("span");
-    const isEmoji = info.badgeKind === "emoji";
-    badge.className = `sq-badge sq-badge--${cls}${isEmoji ? " sq-badge--emoji" : ""}`;
+    badge.className = `sq-badge sq-badge--${cls}`;
     badge.textContent = info.badge;
     badge.setAttribute("role", "img");
     badge.setAttribute("aria-label", info.label);
     badge.style.background = info.color;
-    if (!isEmoji) badge.style.color = clsBadgeContrast(cls);
-    // Two-char badges (!!, ??, ?!) need a slightly smaller glyph to stay inside the disc
-    const multi = [...info.badge].length > 1; // emoji-safe length
-    const scale = isEmoji ? 0.20 : (multi ? 0.16 : 0.22);
+    badge.style.color = clsBadgeContrast(cls);
+    // Two-char badges (!!, !?, ??) need a slightly smaller glyph to stay inside the disc
+    const multi = info.badge.length > 1;
+    const scale = multi ? 0.16 : 0.22;
     badge.style.fontSize = Math.max(9, Math.round(toEl.offsetWidth * scale)) + "px";
     toEl.appendChild(badge);
   }
@@ -2784,12 +2820,12 @@ function getSquareCoordinates(square) {
 const ARROW_COLOR = "rgba(34, 197, 94, 0.8)";
 
 /** The one move worth pointing at. In a side line that is the best next move; in the game
-    itself, what should have been played instead of an inaccuracy, mistake, miss or blunder. */
+    itself, what should have been played instead of a mistake or blunder. */
 function arrowMove() {
   if (!state.result || !state.showBestArrow) return null;
   if (state.currentVariationPath?.length) return state.liveEvalLines[0]?.uci || null;
   const move = getActiveMoves()[state.moveIndex];
-  const isBadMove = ["inaccuracy", "mistake", "miss", "blunder"].includes(displayCls(move));
+  const isBadMove = ERROR_CLS.has(displayCls(move));
   return isBadMove && !move.is_best && move.best_uci !== move.uci ? move.best_uci || null : null;
 }
 
@@ -3213,7 +3249,7 @@ document.addEventListener("touchstart", e => {
 
 // ── Win probability chart ──────────────────────────────
 
-const winChartId = () => window.innerWidth <= 900 ? "mob-win-chart" : "win-chart";
+const winChartId = () => Layout.stacked ? "mob-win-chart" : "win-chart";
 
 function renderChart(moves) {
   if (state.chart) state.chart.destroy();
@@ -3445,7 +3481,7 @@ function leaveAnalysisToGames() {
   }
   // Prefer games list; fall back to Local Game Analyzer entry
   // Phones: always the list on Home
-  window.location.hash = state.games?.length || window.innerWidth <= 900 ? "games" : "analysis";
+  window.location.hash = state.games?.length || Layout.tabs ? "games" : "analysis";
 }
 $("analysis-back").addEventListener("click", leaveAnalysisToGames);
 $("analysis-back-sidebar")?.addEventListener("click", leaveAnalysisToGames);
@@ -3469,6 +3505,17 @@ $("btn-more-lines").addEventListener("click", () => {
   $("btn-more-lines").setAttribute("aria-label", open ? "Show only the best line" : "Show more engine lines");
   sizeMobileMoves();
 });
+// Hold Previous or Next to run through the game
+for (const id of ["btn-mobile-prev", "btn-mobile-next", "btn-prev", "btn-next"]) {
+  let timer = null;
+  const stopHolding = () => { clearInterval(timer); clearTimeout(timer); timer = null; };
+  $(id).addEventListener("pointerdown", () => {
+    stopHolding();
+    timer = setTimeout(() => { timer = setInterval(() => $(id).click(), 120); }, 400);
+  });
+  for (const end of ["pointerup", "pointercancel", "pointerleave"]) $(id).addEventListener(end, stopHolding);
+  window.addEventListener("blur", stopHolding);
+}
 $("btn-mobile-first").addEventListener("click", goToLineStart);
 $("btn-mobile-last").addEventListener("click", () => goToMove(getActiveMoves().length - 1));
 $("btn-prev").addEventListener("click",  () => stepBackOneMove());
@@ -4020,7 +4067,7 @@ function initFeedback() {
     closeNavDrawer();
     say("");
     sheet.classList.remove("hidden");
-    if (window.innerWidth > 900) $("feedback-message").focus();
+    if (!Layout.tabs) $("feedback-message").focus();
   }));
   $("feedback-close").addEventListener("click", close);
   sheet.addEventListener("click", e => { if (e.target === e.currentTarget) close(); });
@@ -4487,13 +4534,10 @@ async function runLocalWasmAnalysisUncached(game, cacheKey, abort) {
   const startedAt = performance.now();
 
   const movesData = [];
-  const whiteAccEntries = [];
-  const blackAccEntries = [];
 
   const board = new Chess();
 
   let lastEval = await evaluateFen(worker, board.fen(), timeLimit, 3, depthLimit);
-  let prevCls = null;
 
   for (let i = 0; i < totalMoves; i++) {
     stopIfCancelled();
@@ -4502,70 +4546,16 @@ async function runLocalWasmAnalysisUncached(game, cacheKey, abort) {
     const san = m.san;
     const uci = m.from + m.to + (m.promotion || "");
 
-    let bestSan = null;
-    if (lastEval && lastEval.hasPv && lastEval.bestMove) {
-      const from = lastEval.bestMove.slice(0, 2);
-      const to = lastEval.bestMove.slice(2, 4);
-      const promo = lastEval.bestMove[4] || undefined;
-      const tempChess = new Chess(board.fen());
-      const tempMove = tempChess.move({ from, to, promotion: promo });
-      if (tempMove) bestSan = tempMove.san;
-    }
-
     const fenBefore = board.fen();
-    const beforeBoard = new Chess(fenBefore);
     board.move(m);
     const postFen = board.fen();
-    const afterBoard = new Chess(postFen);
 
     const evalData = await evaluateFen(worker, postFen, timeLimit, 3, depthLimit);
 
     // score fields are STM-relative CP (mates already synthesized in evaluateFen).
     // Before move: STM = mover. After move: STM = opponent → negate for mover / White POV.
-    const scoreBeforeWhite = ReviewMath.stmCpToWhite(lastEval.score, isWhite);
     const scoreAfterWhite = ReviewMath.stmCpToWhite(evalData.score, !isWhite);
     const cpl = Math.round(ReviewMath.cplFromStm(lastEval.score, evalData.score));
-
-    const beforeWP = ReviewMath.winPercentForSide(scoreBeforeWhite, isWhite);
-    const afterWP = ReviewMath.winPercentForSide(scoreAfterWhite, isWhite);
-    const moveAcc = ReviewMath.moveAccuracyFromWinPercents(beforeWP, afterWP);
-
-    // Only trust "Best" when we actually saw a PV (mirrors server has_pv guard).
-    const isBest = !!(lastEval.hasPv && lastEval.bestMove && uci === lastEval.bestMove);
-
-    // MultiPV gap at the pre-move position (both scores STM = mover)
-    let onlyMoveGap = 0;
-    if (lastEval.pvs && lastEval.pvs[1]) {
-      const pv1WP = ReviewMath.cpToWinPercent(lastEval.pvs[0] ? lastEval.pvs[0].score : lastEval.score);
-      const pv2WP = ReviewMath.cpToWinPercent(lastEval.pvs[1].score);
-      onlyMoveGap = pv1WP - pv2WP;
-    }
-
-    const sacrificed = ReviewMath.isMaterialSacrifice(beforeBoard, afterBoard, isWhite);
-    const opponentJustBlundered = prevCls === "blunder";
-    // before: STM = mover → mate > 0 means we could force mate
-    const missedMate = lastEval.mate != null && lastEval.mate > 0 && !isBest;
-    // after: STM = opponent → mate > 0 means they can force mate now
-    const allowedMate = evalData.mate != null && evalData.mate > 0 &&
-      !(lastEval.mate != null && lastEval.mate < 0);
-
-    const cls = ReviewMath.classifyMove({
-      beforeWP,
-      afterWP,
-      isBest,
-      onlyMoveGap,
-      sacrificed,
-      opponentJustBlundered,
-      plyIndex: i,
-      missedMate,
-      allowedMate,
-    });
-
-    if (cls !== "book") {
-    const accEntry = { acc: moveAcc, beforeWP, plyIndex: i };
-    if (isWhite) whiteAccEntries.push(accEntry);
-    else blackAccEntries.push(accEntry);
-    }
 
     const wp = ReviewMath.cpToWinPercent(scoreAfterWhite);
     // Mate sign from White's seat: after White moves, STM mate is Black's → flip.
@@ -4583,12 +4573,8 @@ async function runLocalWasmAnalysisUncached(game, cacheKey, abort) {
       eval_cp:       scoreAfterWhite,
       eval_str:      formatScore(scoreAfterWhite, mateWhite),
       cpl:           cpl,
-      cls:           cls,
       win_prob:      Math.round(wp * 10) / 10,
-      move_accuracy: Math.round(moveAcc * 10) / 10,
-      is_best:       isBest,
-      best_uci:      !isBest && lastEval.hasPv ? lastEval.bestMove : null,
-      best_san:      !isBest ? bestSan : null,
+      // cls, move_accuracy and the best move are filled in by ReviewMath.labelReview()
       clk:           clkMatches[i] || null,
       depth:         evalData.depth || null,
       // Pre-move alternatives (what could have been played) — for coach / UI session
@@ -4598,7 +4584,6 @@ async function runLocalWasmAnalysisUncached(game, cacheKey, abort) {
       variations:    [],
     });
 
-    prevCls = cls;
     lastEval = evalData;
 
     setLoadingProgress(i + 1, totalMoves, startedAt);
@@ -4609,32 +4594,17 @@ async function runLocalWasmAnalysisUncached(game, cacheKey, abort) {
 
   // Keep shared worker warm for the next review / live eval (do not terminate).
 
-  const emptyCounts = () => ({
-    brilliant: 0, great: 0, best: 0, excellent: 0, good: 0, book: 0,
-    inaccuracy: 0, mistake: 0, miss: 0, blunder: 0,
-  });
-  const getCounts = (color) => {
-    const c = emptyCounts();
-    movesData.forEach(m => {
-      if (m.color === color && m.cls in c) c[m.cls]++;
-    });
-    return c;
-  };
-
   const reviewResult = {
     game_id:        getReviewGameId(game),
     white_player:   game.white,
     black_player:   game.black,
     opening:        game.opening,
-    white_accuracy: ReviewMath.gameAccuracyWeighted(whiteAccEntries),
-    black_accuracy: ReviewMath.gameAccuracyWeighted(blackAccEntries),
-    white_counts:   getCounts("white"),
-    black_counts:   getCounts("black"),
     moves:          movesData,
     start_fen:      "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
     result:         game.result || "*",
     analysis_meta:  { depth: depthLimit, movetime: timeLimit, engine: "local-stockfish" },
   };
+  ReviewMath.labelReview(reviewResult, Chess);
 
   try {
     localStorage.setItem(cacheKey, JSON.stringify(reviewResult));
@@ -4895,7 +4865,7 @@ function timeStrToSeconds(str) {
 }
 
 function calculateMoveDurations(moves, timeControl) {
-  const startingTime = parseInt(timeControl) || 600; // default 10 minutes
+  const [startingTime, increment] = [parseInt(timeControl) || 600, parseInt(String(timeControl).split("+")[1]) || 0]; // default 10 minutes
   let lastWhiteClk = startingTime;
   let lastBlackClk = startingTime;
   
@@ -4906,10 +4876,10 @@ function calculateMoveDurations(moves, timeControl) {
     }
     const currentClk = timeStrToSeconds(move.clk);
     if (move.color === "white") {
-      move.duration = Math.max(0.1, lastWhiteClk - currentClk);
+      move.duration = Math.max(0.1, lastWhiteClk + increment - currentClk);
       lastWhiteClk = currentClk;
     } else {
-      move.duration = Math.max(0.1, lastBlackClk - currentClk);
+      move.duration = Math.max(0.1, lastBlackClk + increment - currentClk);
       lastBlackClk = currentClk;
     }
   });
