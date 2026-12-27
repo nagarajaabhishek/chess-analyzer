@@ -1465,12 +1465,12 @@ function getBoardSize() {
   const isMobile = Layout.stacked;
   if (isMobile) {
     const tablet = window.innerWidth >= 700;
-    const widthFit = Math.max(240, Math.min(Math.floor((tablet ? window.innerWidth - 32 : layoutInner) - evalBar), tablet ? 960 : 480));
+    const widthFit = Math.max(240, Math.min(Math.floor((tablet ? window.innerWidth - 24 : layoutInner) - evalBar), tablet ? 960 : 480));
 
     // Short phones / landscape: keep the whole board, the coach and a row of moves clear of the
     // docked buttons — but never below 236px, where the page scrolls instead.
-    // player, best line, two lines of coach, and one row of moves (six on tablets)
-    const UNDER_BOARD = tablet ? 370 : 194;
+    // player, best line, two lines of coach, and one row of moves (three on tablets)
+    const UNDER_BOARD = tablet ? 262 : 194;
     const actionBar = document.getElementById("mobile-action-bar");
     if (!boardRow || !actionBar || !actionBar.offsetHeight) return widthFit;
     const aboveBoard = boardRow.getBoundingClientRect().top + window.scrollY; // top bar + player
@@ -1549,7 +1549,7 @@ function sizeMobileMoves() {
   const scroller = $("view-analysis").scrollTop + window.scrollY;
   const top = list.getBoundingClientRect().top + scroller;
   const room = dock.getBoundingClientRect().top - top - 18; // the strip above the buttons, and a gap
-  const height = `${Math.round(Math.max(40, Math.min(room, 260)))}px`; // 40: one row
+  const height = `${Math.round(Math.max(40, Math.min(room, window.innerWidth >= 700 ? 400 : 260)))}px`; // 40: one row
   if (list.style.height === height) return;
   list.style.height = height;
   markActiveMove(); // keep the current move in view at the new height

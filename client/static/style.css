@@ -5205,15 +5205,42 @@ button.footer-link { padding: 0; }
 
 /* ── Tablets ── */
 @media (min-width: 700px) {
-  :root:where(.tabs) { --column: 720px; }
+  :root:where(.tabs) { --column: calc(min(100vw, 1440px) - 16px); } /* 24px at each side of what is on the page */
   .tabs .club-page { max-width: var(--column); }
-  .stacked .rec-game { max-width: min(860px, calc(100dvh - 430px)); } /* the board and what is under it fit the screen */
-  .tabs #view-play .play-section { grid-template-columns: minmax(0, 1fr); }
+
+  .tabs .home-strip { margin: 6px 0 0; padding: 0; gap: 12px; }
+  .tabs .home-rating { flex: 1 1 0; min-width: 0; padding: 14px 4px; }
+  .tabs .home-rating strong { font-size: 21px; }
+  .tabs .home-game { min-height: 68px; }
+  .tabs .home-game-who { font-size: 17px; }
+  .tabs .home-game small { font-size: 14px; }
+  .tabs .home-continue-text strong { font-size: 20px; }
+  .tabs .home-continue-info { font-size: 14px; }
+
+  .tabs .my-games-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+  .tabs .my-game { margin: 0; min-width: 0; }
+  .tabs .my-games-list > :not(.my-game) { grid-column: 1 / -1; }
+
+  .tabs .settings-page { columns: 2; column-gap: 16px; }
+  .tabs .settings-page .club-head { column-span: all; }
+  .tabs .settings-group { margin: 0 0 16px; padding: 18px; break-inside: avoid; }
+
+  .tabs .rec-form:not(.hidden) { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; }
+  .tabs .rec-form > :is(.club-head, .rec-form-actions, :has(textarea)) { grid-column: 1 / -1; }
+
+  .tabs #view-play .lobby-banner { max-width: none; margin-left: 16px; margin-right: 16px; }
+  .tabs #view-play .play-section { max-width: var(--column); padding: 20px 16px 40px; }
+  .tabs #view-play .play-section.app-only .home-pgn-toggle { grid-column: 1 / -1; margin-top: 0; }
+
+  /* The board and what is under it fit the screen */
+  .stacked .rec-game { max-width: min(100%, calc(100dvh - 400px)); }
+
+  /* Three full moves in each row, under the widest board that fits */
+  .stacked .mobile-moves-scroll > .mobile-move-pair { flex-basis: 33.33%; }
 }
+@media (max-width: 699px) { .play-phrases { display: none; } }
 /* Held sideways: Home shows the last review and ratings beside the games */
 @media (min-width: 1000px) {
-  :root:where(.tabs) { --column: 1080px; }
-  .tabs .club-page:not(.rec-game), .tabs #view-play .play-section { max-width: 720px; }
   .tabs .mobile-home:not(.mobile-home--call) {
     display: grid;
     grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
@@ -5224,6 +5251,18 @@ button.footer-link { padding: 0; }
   .tabs .mobile-home > * { grid-column: 1; }
   .tabs .mobile-home > .mobile-home-brand { grid-column: 1 / -1; }
   .tabs .mobile-home > #home-history { grid-column: 2; grid-row: 2 / span 6; margin-top: 8px; }
+  /* The last game on a board that fills the column down to the ratings */
+  .tabs .home-continue { position: relative; flex-direction: column; margin-top: 8px; padding: 16px; }
+  .tabs .home-continue .mini-board { width: min(100%, calc(100dvh - 540px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))); min-width: 180px; height: auto; aspect-ratio: 1; }
+  .tabs .home-continue-text { flex: none; width: 100%; padding-right: 32px; }
+  .tabs .home-continue-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tabs .home-continue-text > :is(strong, .home-continue-vs) { display: inline; font-size: 18px; } /* one line */
+  .tabs .home-continue > .icon { position: absolute; right: 16px; bottom: 32px; }
+
+  /* Recording: the board takes the height of the screen, the moves the rest */
+  html.tabs:not(.stacked) .rec-game { max-width: 1440px; }
+  html.tabs:not(.stacked) .rec-game:not(.hidden) { grid-template-columns: minmax(320px, min(64%, calc(100dvh - 140px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)))) minmax(300px, 1fr); }
+  html.tabs:not(.stacked) .rec-moves { height: max(160px, calc(100dvh - 480px)); }
 }
 
 /* ── Under the review table: what to take from the game, and the game itself ── */
