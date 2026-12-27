@@ -275,6 +275,7 @@ const LOADING_LABEL = "Analysing your game…";
 
 // ── View helpers ───────────────────────────────────────
 function showView(id) {
+  hideTooltip();
   document.querySelectorAll(".view").forEach(v => {
     v.classList.toggle("hidden", v.id !== id);
     v.classList.toggle("active", v.id === id);
@@ -2908,6 +2909,7 @@ function renderMovesRange(moves, container, path) {
 function renderMoveList(moves) {
   const list = $("moves-list");
   if (!list) return;
+  hideTooltip(); // the move under the mouse is about to go, and a removed move never reports the mouse leaving
   list.innerHTML = "";
 
   // Variations explored from the starting position (e.g. clicked engine lines at move 0)

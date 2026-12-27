@@ -55,3 +55,19 @@ test("the pop-up leaves the loss out when an explored move has none", () => {
   context.showTooltip({}, { cls: "good", cpl: 0 });
   assert.equal(elements["tooltip-cpl"].textContent, "Centipawn loss: 0");
 });
+
+test("the pop-up closes when the move list is rebuilt or another page opens", () => {
+  let closed = 0;
+  const list = { innerHTML: "old", appendChild() {} };
+  const context = vm.createContext({
+    state: { result: {} }, $: () => list, hideTooltip() { closed++; },
+    renderMovesRange() {}, renderMobileMoveList() {}, setReviewing() {},
+    document: { querySelectorAll: () => [] },
+  });
+  vm.runInContext(part("function renderMoveList(", "/** Phone move list")
+    + part("function showView(", "function setReviewing("), context);
+  context.renderMoveList([]);
+  assert.equal(closed, 1);
+  context.showView("view-games");
+  assert.equal(closed, 2);
+});
