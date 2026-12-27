@@ -2637,6 +2637,19 @@ button.engine-line-clickable:focus-visible {
   color: var(--text-2);
   line-height: 1.4;
 }
+/* The reply to a mistake: tap anywhere in the explanation to see it on the board */
+.coach-panel--tap .coach-bubble { cursor: pointer; }
+.coach-show {
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.coach-show::before { content: "▶ "; font-size: 0.75em; color: var(--accent); }
 .mobile-home,
 .home-main-action,
 .home-depth.mode-selector,
