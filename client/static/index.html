@@ -176,7 +176,7 @@
         "name": "What do the move ratings mean?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Each move gets a label with an emoji: 💎 Brilliant, 🔥 Great, ⭐ Best, 👍 Excellent, ✅ Good, ⚠️ Inaccuracy, ❓ Mistake, ❌ Miss or 💥 Blunder. They depend on how much the move changed your chance of winning. 📖 Book marks the first moves of the game."
+          "text": "Each move gets a label with an emoji: 💎 Brilliant, 🔥 Great, 🪤 Tricky, ⭐ Best, ✅ Good, ❓ Mistake or 💥 Blunder. They depend on how much the move changed your chance of winning."
         }
       },
       {
@@ -519,14 +519,12 @@
         <div class="rating-key">
           <h3>What the ratings mean</h3>
           <ul>
-          <li><span aria-hidden="true">💎</span><strong>Brilliant</strong><span>The best move, and it gives up material</span></li>
-          <li><span aria-hidden="true">🔥</span><strong>Great</strong><span>The one good move in the position</span></li>
+          <li><span aria-hidden="true">💎</span><strong>Brilliant</strong><span>You gave up a piece, and it works</span></li>
+          <li><span aria-hidden="true">🔥</span><strong>Great</strong><span>The one good move, and not an obvious one</span></li>
+          <li><span aria-hidden="true">🪤</span><strong>Tricky</strong><span>Not the engine's choice, but hard to answer</span></li>
           <li><span aria-hidden="true">⭐</span><strong>Best</strong><span>What Stockfish would play, or as good</span></li>
-          <li><span aria-hidden="true">👍</span><strong>Excellent</strong><span>Almost as strong as the best move</span></li>
-          <li><span aria-hidden="true">✅</span><strong>Good</strong><span>Sound, with a small loss</span></li>
-          <li><span aria-hidden="true">⚠️</span><strong>Inaccuracy</strong><span>A better move was there</span></li>
+          <li><span aria-hidden="true">✅</span><strong>Good</strong><span>Sound, with a small loss at most</span></li>
           <li><span aria-hidden="true">❓</span><strong>Mistake</strong><span>It hurt your chances</span></li>
-          <li><span aria-hidden="true">❌</span><strong>Miss</strong><span>A chance to punish an error, not taken</span></li>
           <li><span aria-hidden="true">💥</span><strong>Blunder</strong><span>It threw away a lot</span></li>
           </ul>
         </div>
@@ -1201,21 +1199,14 @@
           <!-- 2. Accuracy + move classes, White | class | Black (tap a count to jump) -->
           <div class="review-table" id="mob-review-table"></div>
 
-          <!-- 3. Game Metadata Info Grid -->
-          <div class="mob-info-grid">
-            <div class="mob-info-item">
-              <span class="mob-info-label">Opening</span>
-              <span class="mob-info-value" id="mob-info-opening">—</span>
-            </div>
-            <div class="mob-info-item">
-              <span class="mob-info-label">Result</span>
-              <span class="mob-info-value" id="mob-info-result">—</span>
-            </div>
-            <div class="mob-info-item">
-              <span class="mob-info-label">Moves</span>
-              <span class="mob-info-value" id="mob-info-moves">—</span>
-            </div>
-          </div>
+          <div class="review-insights hidden"></div>
+
+          <!-- 3. The game itself -->
+          <dl class="game-facts">
+            <div><dt>Opening</dt><dd id="mob-info-opening">—</dd></div>
+            <div><dt>Result</dt><dd id="mob-info-result">—</dd></div>
+            <div><dt>Moves</dt><dd id="mob-info-moves">—</dd></div>
+          </dl>
           <button type="button" class="mob-call-btn btn-call" id="btn-mobile-call" title="Call the voice coach (uses cloud speech recognition, not local)">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>
             Call coach
@@ -1301,6 +1292,7 @@
           <div class="review-scroll-container">
             <!-- Accuracy + move classes, White | class | Black (click a count to jump) -->
             <div class="review-table" id="review-table"></div>
+            <div class="review-insights hidden"></div>
           </div>
           <div class="review-cta">
             <button type="button" class="btn-next-key" id="btn-next-key">Next mistake</button>
@@ -1369,6 +1361,13 @@
         <button type="button" class="mode-btn" data-mode="deep">Deep</button>
       </div>
       <p class="club-note">Used for new reviews. Deep looks further ahead and takes longer.</p>
+    </section>
+
+    <section class="settings-group" aria-labelledby="settings-buttons-title">
+      <h3 id="settings-buttons-title">Review buttons</h3>
+      <label class="settings-check">Next mistake <input type="checkbox" data-review-button="mistakes"/></label>
+      <label class="settings-check">First and last move <input type="checkbox" data-review-button="ends"/></label>
+      <p class="club-note">Shown with Previous and Next while you review a game.</p>
     </section>
 
     <section class="settings-group" aria-labelledby="settings-backup-title">

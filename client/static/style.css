@@ -37,11 +37,9 @@
   --brilliant: #22d3ee;
   --great:     #38bdf8;
   --best:      #4ade80;
-  --excellent: #86efac;
   --good:      #bef264;
   --inaccuracy:#fbbf24;
   --mistake:   #f97316;
-  --miss:      #e879f9;
   --blunder:   #ef4444;
 
   --radius:    12px;
@@ -54,6 +52,8 @@
 
   /* ── iOS Safe Area Insets Fallbacks ── */
   --safe-top: env(safe-area-inset-top, 0px);
+  --column: 480px; /* the app's pages, see .tabs */
+  --review-column: 480px; /* a stacked review; resizeAnalysisBoard() widens it on tablets */
   --tab-bar: 56px; /* phone menu bar, without the home indicator area */
 
   /* ── Defined missing variables ── */
@@ -102,7 +102,7 @@ body {
    UTILITIES
 ═══════════════════════════════════════════════════════ */
 .hidden { display: none !important; }
-/* js/app-mode.js puts .is-app on <html> in the iPhone and Android apps */
+/* js/app-mode.js puts .is-app, .tabs and .stacked on <html>, and explains them */
 .is-app .web-only, html:not(.is-app) .app-only { display: none !important; }
 .gradient-text {
   background: linear-gradient(135deg, var(--accent), #a78bfa);
@@ -251,7 +251,7 @@ body.nav-drawer-open .nav-sandwich-bars::after  { top: 0; transform: rotate(-45d
 
 /* ── Phone menu bar (bottom) ── */
 .tab-bar {
-  display: none; /* phones only, see the 900px rules */
+  display: none; /* shown by the .tabs rules */
   position: fixed;
   left: 0;
   right: 0;
@@ -1570,11 +1570,9 @@ body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
 }
 
 /* Leave room for the fixed sandwich menu on the left without shrinking the board */
-@media (min-width: 901px) {
-  body.is-reviewing .analysis-layout {
-    padding-left: 64px;
-    padding-right: 24px;
-  }
+:where(html:not(.tabs)) body.is-reviewing .analysis-layout {
+  padding-left: 64px;
+  padding-right: 24px;
 }
 
 /* ── Board column: players + board only — flush to top, no vertical centering gap ── */
@@ -1765,7 +1763,6 @@ body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
   background: rgba(17, 12, 7, 0.86); /* fallback; JS overrides with CLS color */
   color: #fff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
-  /* Symbol glyphs by default — color-emoji use .sq-badge--emoji */
   font-family: "Segoe UI Symbol", "Apple Symbols", "Noto Sans Symbols 2", system-ui, sans-serif;
   font-weight: 800;
   font-style: normal;
@@ -1776,15 +1773,6 @@ body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
   pointer-events: none;
   z-index: 12;
   -webkit-font-smoothing: antialiased;
-}
-.sq-badge--emoji {
-  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
-  font-weight: 400;
-  letter-spacing: 0;
-  color: inherit;
-  /* Keep the colored disc; emoji sits centered on top */
-  text-shadow: none;
-  -webkit-font-smoothing: auto;
 }
 
 /* Controls */
@@ -2436,12 +2424,10 @@ button.rt-count:hover {
 /* cls colors */
 .cls-brilliant  { color: var(--brilliant); }
 .cls-great      { color: var(--great); }
+.cls-tricky     { color: #a78bfa; }
 .cls-best       { color: var(--best); }
-.cls-excellent  { color: var(--excellent); }
 .cls-good       { color: var(--good); }
-.cls-inaccuracy { color: var(--inaccuracy); }
 .cls-mistake    { color: var(--mistake); }
-.cls-miss       { color: var(--miss); }
 .cls-blunder    { color: var(--blunder); }
 
 /* Live Engine Panel */
@@ -2568,10 +2554,8 @@ button.engine-line-clickable:focus-visible {
   padding: 0;
   box-sizing: border-box;
 }
-@media (min-width: 901px) {
-  #coach-panel.coach-panel--mobile {
-    display: none !important;
-  }
+:where(html:not(.stacked)) #coach-panel.coach-panel--mobile {
+  display: none !important;
 }
 .coach-avatar {
   font-size: 32px;
@@ -2657,737 +2641,736 @@ button.engine-line-clickable:focus-visible {
 /* ═══════════════════════════════════════════════════════
    RESPONSIVE
 ═══════════════════════════════════════════════════════ */
-@media (max-width: 900px) {
-  #view-analysis {
-    height: auto;
-    overflow-y: visible !important;
-  }
-  .analysis-layout {
-    flex-direction: column;
-    height: auto;
-    overflow-y: visible !important;
-    padding: 16px;
-    align-items: center;
-    gap: 20px;
-  }
-  .board-col {
-    align-items: center;
-    width: 100%;
-    max-width: 480px;
-  }
-  .right-col {
-    width: 100%;
-    max-width: 480px;
-    height: auto;
-    margin-top: 16px;
-    flex-shrink: 1;
-    display: none !important; /* Hide vertical sidebar on mobile — moves are now horizontal, review matches the bottom next button */
-  }
-  .sidebar-container {
-    height: auto;
-    min-height: 480px;
-    box-shadow: none;
-  }
-  .moves-list-wrap {
-    max-height: 280px;
-    height: 280px;
-  }
-
-  /* ── App-style home: analyzer first, landing-page sections hidden ── */
-  .home-hero, .home-features, .trust-strip, .home-use-cases, .home-live-games,
-  #view-home .footer,
-  #section-analysis .section-title,
-  #section-analysis .section-subtitle,
-  #section-analysis .sf-badge {
-    display: none !important;
-  }
-  .mobile-home {
-    display: block;
-    max-width: 480px;
-    margin: 0 auto;
-    padding: 0 16px;
-  }
-  .mobile-home--call { padding: 16px; }
-  .mobile-home-brand {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 52px;
-  }
-  .mobile-home-brand .logo-text { font-size: 20px; }
-
-  .home-continue {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    width: 100%;
-    margin-top: 14px;
-    padding: 12px;
-    background: var(--card);
-    border: 1px solid var(--border-2);
-    border-radius: 16px;
-    color: var(--text);
-    font-family: var(--font);
-    text-align: left;
-    cursor: pointer;
-  }
-  .home-continue:active, .home-call:active { background: var(--card-2); }
-  .home-continue > .icon { color: var(--accent); }
-  .mini-board {
-    display: grid;
-    grid-template-columns: repeat(8, 1fr);
-    flex-shrink: 0;
-    width: 132px;
-    height: 132px;
-    border-radius: 6px;
-    overflow: hidden;
-    background: repeating-conic-gradient(#b58863 0 25%, #f0d9b5 0 50%) 0 0 / 25% 25%;
-  }
-  .mini-board i { background-size: cover; }
-  .home-continue-text { flex: 1; min-width: 0; }
-  .home-continue-text > * {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .home-continue-label { margin-bottom: 8px; font-size: 13px; font-weight: 600; color: var(--accent); }
-  .home-continue-text strong { font-size: 16px; line-height: 1.3; }
-  .home-continue-vs { font-size: 12px; line-height: 1.3; color: var(--text-2); }
-  .home-continue-info { margin-top: 8px; font-size: 12px; color: var(--text-2); }
-
-  .home-player {
-    margin-left: auto;
-    max-width: 45%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    padding: 12px 0;
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--text-2);
-    text-decoration: none;
-  }
-  .home-section { margin-top: 22px; }
-  .home-section h2 { display: flex; align-items: center; justify-content: space-between; min-height: 32px; font-size: 16px; }
-  .home-section h2 button, .home-section h2 a {
-    display: flex;
-    align-items: center;
-    text-decoration: none;
-    min-height: 44px;
-    margin: -6px 0;
-    border: 0;
-    background: none;
-    color: var(--text-2);
-    font: 600 14px var(--font);
-    cursor: pointer;
-  }
-  /* Rows that scroll sideways, to the edge of the screen */
-  .home-strip {
-    display: flex;
-    gap: 10px;
-    margin: 6px -16px 0;
-    padding: 0 16px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .home-strip::-webkit-scrollbar { display: none; }
-  .home-rating {
-    flex: 0 0 104px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
-    padding: 10px 4px;
-    background: var(--card);
-    border: 1px solid var(--border-2);
-    border-radius: 12px;
-  }
-  .home-rating span { font-size: 24px; line-height: 1.3; }
-  .home-rating strong { font-size: 18px; }
-  .home-rating small, .home-game small { font-size: 12.5px; color: var(--text-2); }
-  .home-game {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    width: 100%;
-    min-height: 64px;
-    padding: 8px 0;
-    border: 0;
-    border-bottom: 1px solid var(--border-2);
-    background: none;
-    color: var(--text);
-    font-family: var(--font);
-    text-align: left;
-    cursor: pointer;
-  }
-  .home-game:last-child { border-bottom: 0; }
-  .home-game-kind { width: 26px; font-size: 21px; text-align: center; }
-  .home-game-text { flex: 1; min-width: 0; }
-  .home-game-who, .home-game small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .home-game-who { font-size: 15px; color: var(--text-2); }
-  .home-game-who strong { color: var(--text); }
-  .home-game-result {
-    width: 20px;
-    height: 20px;
-    border-radius: 5px;
-    background: #94a3b8;
-    color: #110c07;
-    font-size: 15px;
-    font-weight: 800;
-    line-height: 20px;
-    text-align: center;
-  }
-  .home-game-result.is-Win { background: var(--best); }
-  .home-game-result.is-Loss { background: var(--blunder); color: #fff; }
-  .home-game-review {
-    width: 44px;
-    height: 44px;
-    border-radius: 10px;
-    background: var(--accent);
-    color: var(--on-accent);
-    font-size: 21px;
-    line-height: 44px;
-    text-align: center;
-  }
-  .home-game-review.is-done { background: var(--card-2); color: var(--accent); }
-  .home-more {
-    width: 100%;
-    min-height: 48px;
-    margin-top: 10px;
-    border: 1px solid var(--border-2);
-    border-radius: 12px;
-    background: var(--card);
-    color: var(--text);
-    font: 600 15px var(--font);
-    cursor: pointer;
-  }
-  #home-note { margin: 22px 0 10px; }
-  #section-analysis .analysis-card-wrap, #section-analysis .search-card { min-width: 0; max-width: 100%; }
-  #section-analysis .analysis-card-wrap { width: 100%; }
-  #play-back { display: none; } /* Play is a tab */
-  #view-play .header-top-row:has(.profile-tag.hidden) { display: none; }
-  #username-input { min-width: 0; width: 100%; }
-  .play-voice-games { text-decoration: none; }
-  /* Home has the list of games; this page keeps the statistics or the voice games */
-  #view-games .games-header-actions, #view-games .games-tabs, #group-chesscom-games .games-list-container { display: none; }
-  .games-analytics-row { margin: 10px 0 24px; }
-
-  /* The one big button, above the menu bar */
-  .home-main-action {
-    display: block;
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom, 0px));
-    z-index: 140;
-    padding: 10px max(16px, calc((100% - 448px) / 2));
-    background: #1c140c;
-    border-top: 1px solid var(--border);
-  }
-  .home-main-action button {
-    width: 100%;
-    min-height: 52px;
-    border: 0;
-    border-radius: 12px;
-    background: var(--accent);
-    color: var(--on-accent);
-    font: 800 19px var(--font);
-    cursor: pointer;
-  }
-  .home-main-action button:active { filter: brightness(.92); }
-  #view-home { padding-bottom: 84px; }
-
-  /* Home: with a player, the name form is in Settings and only the PGN form stays */
-  #view-home.has-player #section-analysis .search-card:not(#pgn-card), #section-analysis .home-depth { display: none; }
-  /* Backup and export are in Settings */
-  #my-games-where, #my-games-export, #view-my-games #drive-backup { display: none; }
-
-  .home-call {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-height: 52px;
-    padding: 8px 14px;
-    border: 1px solid var(--border-2);
-    border-radius: 16px;
-    color: var(--text-2);
-    font-size: 13px;
-    text-decoration: none;
-  }
-  .home-call span { flex: 1; }
-  .home-call strong { margin-right: 6px; font-size: 14px; color: var(--text); }
-  .home-call .icon:first-child { color: var(--accent); }
-
-  .home-pgn-toggle {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    width: 100%;
-    min-height: 52px;
-    margin-top: 10px;
-    padding: 8px 14px;
-    background: none;
-    border: 1px solid var(--border-2);
-    border-radius: 16px;
-    color: var(--text);
-    font-family: var(--font);
-    font-size: 14px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .home-pgn-toggle[aria-expanded="true"] .icon { transform: rotate(180deg); }
-  #pgn-card:not(.open) { display: none; }
-  #pgn-card { margin-top: 10px !important; } /* over its inline desktop margin */
-  #pgn-card .search-card-title, #section-analysis .search-card-sub { display: none; }
-  /* Chess.com name and button share one row */
-  #section-analysis .search-card:not(#pgn-card) .search-row { flex-direction: row; gap: 8px; margin-top: 10px; }
-  #section-analysis .search-card:not(#pgn-card) .btn { width: auto; padding: 12px 16px; }
-  #section-analysis .search-card:not(#pgn-card) .btn-arrow { display: none; }
-  #section-analysis .input-wrap { min-width: 0; }
-  #section-analysis .input-wrap input { font-size: 16px; } /* iOS zooms the page below 16px */
-  #section-analysis { padding: 10px 0 0; min-height: 0; background: none; }
-  #section-analysis .search-card { padding: 14px; border-radius: 16px; box-shadow: none; }
-  #section-analysis .search-card-title { font-size: 17px; }
-  #section-analysis .search-card-sub { margin-bottom: 12px; }
-  #section-analysis .pgn-input { min-height: 0; height: 84px; }
-  #section-analysis .btn { justify-content: center; }
-  #section-analysis .section-container { max-width: 480px; padding: 0 16px; }
-
-  /* Narrow phones: Home and the menu bar about 10% smaller, so they take up the same share
-     of the screen as on larger phones. Anything to tap stays at least 40px high. */
-  @media (max-width: 379px) {
-    :root { --tab-bar: 50px; }
-    .tab-link { gap: 2px; }
-    .tab-link .icon { width: 21px; height: 21px; }
-    .mobile-home-brand { min-height: 44px; }
-    .home-continue { gap: 12px; margin-top: 8px; padding: 10px; border-radius: 14px; }
-    .mini-board { width: 108px; height: 108px; }
-    .home-continue-label { margin-bottom: 5px; }
-    .home-continue-text strong { font-size: 15px; }
-    .home-continue-info { margin-top: 5px; }
-    .home-section { margin-top: 12px; }
-    .home-section h2 { font-size: 15px; }
-    .home-section h2 button, .home-section h2 a { min-height: 40px; margin: -4px 0; }
-    .home-strip { gap: 8px; margin-top: 4px; }
-    .home-rating { flex-basis: 92px; gap: 0; padding: 7px 4px; }
-    .home-rating span { font-size: 21px; }
-    .home-rating strong { font-size: 17px; }
-    .home-rating small, .home-game small { font-size: 12px; }
-    .home-game { gap: 10px; min-height: 56px; padding: 6px 0; }
-    .home-game-kind { width: 24px; font-size: 19px; }
-    .home-game-who { font-size: 14.5px; }
-    .home-game-review { width: 40px; height: 40px; font-size: 19px; line-height: 40px; }
-    .home-main-action { padding-top: 7px; padding-bottom: 7px; }
-    .home-main-action button { min-height: 46px; font-size: 17px; }
-    #view-home { padding-bottom: 70px; }
-  }
-
-  /* The top nav is hidden on phones; the menu bar replaces it. A review and a game being
-     recorded have their own docked buttons there, and their own way back. */
-  .tab-bar { display: flex; }
-  .nav-sandwich, body.is-reviewing .nav-sandwich { display: none; }
-  body { padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom, 0px)); }
-  body.is-reviewing, body:has(#view-record.active #rec-game:not(.hidden)) { padding-bottom: 0; }
-  body.is-reviewing .tab-bar, body:has(#view-record.active #rec-game:not(.hidden)) .tab-bar { display: none; }
-  .view { min-height: calc(100dvh - var(--tab-bar) - env(safe-area-inset-bottom, 0px)); }
-  /* Title only: Home has the refresh, Settings the depth */
-  #view-games .page-header { position: relative; padding: 4px 16px 0; gap: 10px; }
-  #view-games .page-header > :first-child { min-height: 52px; }
-
-  /* ── Reclaim vertical header space on mobile ── */
-  .header {
-    display: none !important;
-  }
-  .view {
-    padding-top: calc(8px + var(--safe-top)) !important;
-  }
-  #view-analysis {
-    padding-top: calc(6px + var(--safe-top)) !important; /* Tight top safety margin to maximize screen space */
-    display: block;
-  }
-  .analysis-topbar {
-    max-width: 480px;
-    padding: 8px 12px 0;
-  }
-  .analysis-layout {
-    max-width: 480px;
-    padding: 4px 0 20px; /* board runs edge to edge; .board-col children inset themselves */
-  }
-  .board-col > :not(.board-eval-wrap):not(.mobile-bottom-bar) {
-    width: calc(100% - 20px) !important;
-  }
-  .header-inner {
-    grid-template-columns: 1fr;
-  }
-
-  /* ── Mobile One-Line Player Cards ── */
-  .player-bar {
-    display: flex !important;
-    flex-direction: row !important;
-    align-items: center !important;
-    justify-content: space-between !important;
-    padding: 4px 6px !important;
-    width: 100% !important;
-    max-width: 480px !important;
-    background: transparent !important;
-    border: none !important;
-    margin: 0 !important;
-    height: auto !important;
-  }
-  .player-info {
-    display: flex !important;
-    flex-direction: row !important;
-    align-items: center !important;
-    gap: 8px !important;
-  }
-  .player-info > div {
-    display: flex !important;
-    flex-direction: row !important;
-    align-items: center !important;
-    gap: 6px !important;
-  }
-  .player-name {
-    font-size: 13.5px !important;
-    font-weight: 700 !important;
-    max-width: 150px !important;
-    overflow: hidden !important;
-    text-overflow: ellipsis !important;
-    white-space: nowrap !important;
-  }
-  .player-rating {
-    font-size: 12px !important;
-    color: var(--text-3) !important;
-    font-weight: 500 !important;
-    margin: 0 !important;
-  }
-  .player-accuracy {
-    display: flex !important;
-    flex-direction: row !important;
-    align-items: center !important;
-    gap: 4px !important;
-    margin: 0 !important;
-  }
-  .player-accuracy .acc-label {
-    display: none !important; /* Hide 'Accuracy' word on mobile */
-  }
-  .player-accuracy .acc-value {
-    font-size: 12.5px !important;
-    font-weight: 700 !important;
-    background: var(--accent) !important; /* gold pill, dark text: 8:1 */
-    color: var(--on-accent) !important;
-    padding: 2px 6px !important;
-    border-radius: 4px !important;
-  }
-  .player-avatar {
-    width: 24px !important;
-    height: 24px !important;
-    font-size: 12px !important;
-    margin: 0 !important;
-  }
-  #player-bottom {
-    margin-top: 6px !important; /* Spacing breathing space below the chessboard */
-  }
-
-  /* ── Hide desktop sidebar controls on mobile ── */
-  #desktop-board-controls,
-  .sidebar-controls,
-  .coach-panel--sidebar,
-  .sidebar-header {
-    display: none !important;
-  }
-
-  /* ── Chess Coach Panel (Mobile Speech Bubble) ── */
-  .coach-panel--mobile {
-    display: flex !important;
-    max-width: 480px !important;
-    margin-bottom: 4px !important;
-    gap: 12px !important;
-  }
-  /* Compact: rating and text run on together, so the moves get the space */
-  .coach-panel--mobile .coach-avatar,
-  .coach-panel--mobile .coach-bubble::before,
-  .coach-panel--mobile .coach-bubble::after { display: none; }
-  .coach-panel--mobile .coach-bubble { padding: 5px 10px; min-height: 50px; line-height: 1.4; }
-  .coach-panel--mobile .coach-header { display: inline-flex; margin: 0 6px 0 0; vertical-align: middle; }
-  .coach-panel--mobile .coach-text { display: inline; font-size: 13px; }
-  .coach-panel--mobile.hidden {
-    display: none !important;
-  }
-  /* Phones have no sidebar header, so the top bar carries Back + opening during
-     review. Selector matches the specificity of the desktop "hide" rule it overrides. */
-  body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
-    display: flex;
-    min-height: 44px;
-    margin-top: 6px;
-    padding: 0 16px;
-  }
-  body.is-reviewing #view-analysis.is-reviewing .analysis-topbar .back-btn {
-    min-height: 36px;
-  }
-  body.is-reviewing #view-analysis.is-reviewing .analysis-topbar .meta-opening {
-    text-align: right;
-  }
-
-  /* Slim eval bar: the board is the content */
-  .board-eval-wrap { gap: 2px; }
-  .eval-bar-wrap,
-  .eval-bar-bg { width: 22px; }
-  .eval-bar-bg,
-  .eval-bar-fill { border-radius: 0; }
-  .eval-bar-label { font-size: 8.5px; letter-spacing: -0.4px; }
-
-  /* ── Engine lines under the board (tap one to add it as a variation) ── */
-  .mobile-engine-lines {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    flex: 1;
-    min-width: 0;
-    min-height: 28px; /* nothing below shifts while Stockfish thinks */
-  }
-  .mobile-engine-lines.expanded { min-height: 90px; }
-  .mobile-engine-lines:not(.expanded) > :nth-child(n+2) { display: none; }
-  .mobile-engine-wrap {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    margin: 0 0 6px;
-  }
-  .btn-more-lines {
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-    width: 44px;
-    height: 28px;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    color: var(--text-2);
-    cursor: pointer;
-  }
-  /* Late in a game the captured pieces shrink, never the clock or accuracy */
-  .player-info, .player-info > div:last-child { min-width: 0; overflow: hidden; }
-  .player-info > .player-avatar { flex-shrink: 0; }
-  .player-info .captured-row { min-width: 0; overflow: hidden; white-space: nowrap; }
-  .btn-more-lines[aria-expanded="true"] .icon { transform: rotate(180deg); }
-  .mobile-engine-lines .engine-line-item {
-    min-height: 28px;
-    padding: 2px 8px;
-    color: var(--text);
-  }
-  .mobile-engine-lines .line-eval {
-    order: -1;
-    min-width: 46px;
-    padding: 2px 4px;
-    border-radius: 4px;
-    background: var(--text);
-    color: var(--on-accent);
-    font-size: 12px;
-    font-weight: 700;
-    text-align: center;
-  }
-  .mobile-engine-lines .line-rank { display: none; }
-  .mobile-engine-lines .line-pv { color: var(--text-2); }
-
-  /* The docked gold button says "Back to game" while in a side line */
-  .main-line-btn { display: none; }
-
-  /* ── Flip / Best / Retry ── */
-  .mobile-tools-row {
-    display: flex;
-    gap: 8px;
-    margin-top: 8px;
-  }
-  .mobile-tools-row .mobile-action-btn {
-    flex-direction: row;
-    gap: 6px;
-    font-size: 13px;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-  }
-
-  .ctrl-btn-mobile {
-    background: var(--card-2);
-    border: 1px solid var(--border);
-    color: var(--text);
-    height: 48px;
-    border-radius: 10px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 14px;
-    cursor: pointer;
-    flex: 1 1 48px;
-    min-width: 44px;
-  }
-  .ctrl-btn-mobile:active {
-    background: var(--border-2);
-  }
-  .mobile-moves-scroll {
-    display: flex;
-    align-items: center;
-    gap: 2px 0;
-    flex-wrap: wrap;
-    align-content: flex-start;
-    height: 80px; /* until sizeMobileMoves() measures the real space */
-    overflow-y: auto;
-    overflow-x: hidden;
-    padding: 4px 6px;
-    background: var(--panel-head);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    -webkit-overflow-scrolling: touch;
-  }
-  /* Hide scrollbar elements */
-  .mobile-moves-scroll::-webkit-scrollbar {
-    display: none;
-  }
-  .mobile-moves-scroll {
-    -ms-overflow-style: none;  /* IE and Edge */
-    scrollbar-width: none;  /* Firefox */
-  }
-  /* Two full moves to a row, White and Black in their own columns */
-  .mobile-move-pair { display: flex; align-items: center; flex: 0 0 50%; min-width: 0; }
-  .mobile-move-num { flex: 0 0 26px; font-size: 13px; text-align: right; }
-  .mobile-move-item {
-    font-size: 15px;
-    font-weight: 500;
-    color: var(--text);
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    flex: 0 0 calc(50% - 13px);
-    min-height: 32px;
-    padding: 3px 2px 3px 5px;
-    border-radius: 4px;
-    white-space: nowrap;
-  }
-  .starts-black > .mobile-move-num + .mobile-move-item { margin-left: calc(50% - 13px); }
-  .mobile-variation .mobile-move-pair { flex: 0 0 auto; }
-  .mobile-variation .mobile-move-pair .mobile-move-item { flex: 0 0 auto; margin-left: 0; }
-  @media (max-width: 340px) {
-    .mobile-move-num { flex-basis: 21px; font-size: 12px; }
-    .mobile-move-item { font-size: 14px; gap: 2px; padding: 3px 0 3px 3px; }
-    .mobile-bottom-bar { gap: 4px; }
-    .mobile-bottom-bar .ctrl-btn-mobile { min-width: 40px; }
-  }
-  /* Routine moves stay quieter, but readable */
-  .mobile-move-item .cls-mark--quiet { opacity: .8; filter: none; }
-  /* An explored line: its own indented rows, so the game around it stays readable */
-  .mobile-variation {
-    display: flex;
-    flex-wrap: wrap;
-    flex: 1 1 100%;
-    gap: 2px 6px;
-    margin-left: 6px;
-    padding: 2px 0 2px 6px;
-    border-left: 3px solid var(--accent);
-    background: rgba(0, 0, 0, 0.25);
-    border-radius: 0 6px 6px 0;
-  }
-  .mobile-move-item.active {
-    color: var(--text) !important;
-    background: var(--border-2);
-    font-weight: 700;
-    text-decoration: underline;
-  }
-  .mobile-move-item .cls-mark {
-    width: auto;
-    font-size: 12px;
-  }
-  .mobile-move-num {
-    color: var(--text-3);
-    font-weight: 600;
-  }
-
-  /* ── Mobile Bottom Actions Toolbar ── */
-  .mobile-bottom-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    background: var(--panel-head);
-    padding: 6px 8px !important;
-    border-radius: 14px;
-    border: 1px solid var(--border-2);
-    box-shadow: var(--shadow-lg);
-    /* Docked to the bottom of the screen so Next / Flip / Best stay reachable
-       on short phones and while reading the summary further down the page. */
-    position: fixed;
-    left: 50%;
-    transform: translateX(-50%);
-    bottom: max(8px, calc(env(safe-area-inset-bottom, 0px) - 16px)); /* just above the home indicator */
-    width: min(480px, calc(100% - 24px));
-    margin: 0 !important;
-    z-index: 200; /* under the More sheet (240) */
-  }
-  /* Room at the end of the page so the docked bar never covers the last card */
-  body.is-reviewing #analysis-result.analysis-layout {
-    padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
-  }
-  .mobile-action-btn {
-    background: transparent;
-    border: none;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 3px;
-    min-height: 44px;
-    color: var(--text-2);
-    cursor: pointer;
-    font-size: 11px;
-    font-family: var(--font);
-    flex: 1;
-  }
-  .mobile-action-icon {
-    width: 20px;
-    height: 20px;
-  }
-  .mobile-action-btn:active,
-  .mobile-action-btn.active {
-    color: var(--accent);
-  }
-  .mobile-action-btn:disabled {
-    opacity: 0.35;
-    cursor: default;
-  }
-  .mob-call-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    width: 100%;
-    min-height: 44px;
-    margin-top: 12px;
-    border-radius: 10px;
-    font: 600 14px var(--font);
-    cursor: pointer;
-  }
-  .btn-mobile-primary-next {
-    background: var(--accent);
-    border: none;
-    border-radius: 10px;
-    color: var(--on-accent);
-    font-family: var(--font);
-    font-size: clamp(13px, 3.6vw, 14px);
-    line-height: 1.2;
-    font-weight: 700;
-    min-height: 48px;
-    padding: 0 6px;
-    cursor: pointer;
-    box-shadow: 0 4px 12px rgba(212,160,85,0.25);
-    flex: 0 0 clamp(76px, 28.7vw, 112px); /* fixed, so the step buttons don't shift as its label changes */
-    text-align: center;
-  }
-  .btn-mobile-primary-next:active {
-    filter: brightness(0.92);
-    transform: translateY(1px);
-  }
+:where(.stacked) #view-analysis {
+  height: auto;
+  overflow-y: visible !important;
 }
+:where(.stacked) .analysis-layout {
+  flex-direction: column;
+  height: auto;
+  overflow-y: visible !important;
+  padding: 16px;
+  align-items: center;
+  gap: 20px;
+}
+:where(.stacked) .board-col {
+  align-items: center;
+  width: 100%;
+  max-width: var(--review-column);
+}
+:where(.stacked) .right-col {
+  width: 100%;
+  max-width: var(--review-column);
+  height: auto;
+  margin-top: 16px;
+  flex-shrink: 1;
+  display: none !important; /* Hide vertical sidebar on mobile — moves are now horizontal, review matches the bottom next button */
+}
+:where(.stacked) .sidebar-container {
+  height: auto;
+  min-height: 480px;
+  box-shadow: none;
+}
+:where(.stacked) .moves-list-wrap {
+  max-height: 280px;
+  height: 280px;
+}
+
+/* ── App-style home: analyzer first, landing-page sections hidden ── */
+:where(.tabs) .home-hero, :where(.tabs) .home-features, :where(.tabs) .trust-strip, :where(.tabs) .home-use-cases, :where(.tabs) .home-live-games,
+:where(.tabs) #view-home .footer,
+:where(.tabs) #section-analysis .section-title,
+:where(.tabs) #section-analysis .section-subtitle,
+:where(.tabs) #section-analysis .sf-badge {
+  display: none !important;
+}
+:where(.tabs) .mobile-home {
+  display: block;
+  max-width: var(--column);
+  margin: 0 auto;
+  padding: 0 16px;
+}
+:where(.tabs) .mobile-home--call { padding: 16px; }
+:where(.tabs) .mobile-home-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+}
+:where(.tabs) .mobile-home-brand .logo-text { font-size: 20px; }
+
+:where(.tabs) .home-continue {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  margin-top: 14px;
+  padding: 12px;
+  background: var(--card);
+  border: 1px solid var(--border-2);
+  border-radius: 16px;
+  color: var(--text);
+  font-family: var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+:where(.tabs) .home-continue:active, :where(.tabs) .home-call:active { background: var(--card-2); }
+:where(.tabs) .home-continue > .icon { color: var(--accent); }
+:where(.tabs) .mini-board {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  flex-shrink: 0;
+  width: 132px;
+  height: 132px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: repeating-conic-gradient(#b58863 0 25%, #f0d9b5 0 50%) 0 0 / 25% 25%;
+}
+:where(.tabs) .mini-board i { background-size: cover; }
+:where(.tabs) .home-continue-text { flex: 1; min-width: 0; }
+:where(.tabs) .home-continue-text > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:where(.tabs) .home-continue-label { margin-bottom: 8px; font-size: 13px; font-weight: 600; color: var(--accent); }
+:where(.tabs) .home-continue-text strong { font-size: 16px; line-height: 1.3; }
+:where(.tabs) .home-continue-vs { font-size: 12px; line-height: 1.3; color: var(--text-2); }
+:where(.tabs) .home-continue-info { margin-top: 8px; font-size: 12px; color: var(--text-2); }
+
+:where(.tabs) .home-player {
+  margin-left: auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 12px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+  text-decoration: none;
+}
+:where(.tabs) .home-section { margin-top: 22px; }
+:where(.tabs) .home-section h2 { display: flex; align-items: center; justify-content: space-between; min-height: 32px; font-size: 16px; }
+:where(.tabs) .home-section h2 button, :where(.tabs) .home-section h2 a {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+  min-height: 44px;
+  margin: -6px 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: 600 14px var(--font);
+  cursor: pointer;
+}
+/* Rows that scroll sideways, to the edge of the screen */
+:where(.tabs) .home-strip {
+  display: flex;
+  gap: 10px;
+  margin: 6px -16px 0;
+  padding: 0 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+:where(.tabs) .home-strip::-webkit-scrollbar { display: none; }
+:where(.tabs) .home-rating {
+  flex: 0 0 104px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 4px;
+  background: var(--card);
+  border: 1px solid var(--border-2);
+  border-radius: 12px;
+}
+:where(.tabs) .home-rating span { font-size: 24px; line-height: 1.3; }
+:where(.tabs) .home-rating strong { font-size: 18px; }
+:where(.tabs) .home-rating small, :where(.tabs) .home-game small { font-size: 12.5px; color: var(--text-2); }
+:where(.tabs) .home-game {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 1px solid var(--border-2);
+  background: none;
+  color: var(--text);
+  font-family: var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+:where(.tabs) .home-game:last-child { border-bottom: 0; }
+:where(.tabs) .home-game-kind { width: 26px; font-size: 21px; text-align: center; }
+:where(.tabs) .home-game-text { flex: 1; min-width: 0; }
+:where(.tabs) .home-game-who, :where(.tabs) .home-game small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.tabs) .home-game-who { font-size: 15px; color: var(--text-2); }
+:where(.tabs) .home-game-who strong { color: var(--text); }
+:where(.tabs) .home-game-result {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: #94a3b8;
+  color: #110c07;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 20px;
+  text-align: center;
+}
+:where(.tabs) .home-game-result.is-Win { background: var(--best); }
+:where(.tabs) .home-game-result.is-Loss { background: var(--blunder); color: #fff; }
+:where(.tabs) .home-game-review {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 21px;
+  line-height: 44px;
+  text-align: center;
+}
+:where(.tabs) .home-game-review.is-done { background: var(--card-2); color: var(--accent); }
+:where(.tabs) .home-more {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 10px;
+  border: 1px solid var(--border-2);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--text);
+  font: 600 15px var(--font);
+  cursor: pointer;
+}
+:where(.tabs) #home-note { margin: 22px 0 10px; }
+:where(.tabs) #section-analysis .analysis-card-wrap, :where(.tabs) #section-analysis .search-card { min-width: 0; max-width: 100%; }
+:where(.tabs) #section-analysis .analysis-card-wrap { width: 100%; }
+:where(.tabs) #play-back { display: none; } /* Play is a tab */
+:where(.tabs) #view-play .header-top-row:has(.profile-tag.hidden) { display: none; }
+:where(.tabs) #username-input { min-width: 0; width: 100%; }
+:where(.tabs) .play-voice-games { text-decoration: none; }
+/* Home has the list of games; this page keeps the statistics or the voice games */
+:where(.tabs) #view-games .games-header-actions, :where(.tabs) #view-games .games-tabs, :where(.tabs) #group-chesscom-games .games-list-container { display: none; }
+:where(.tabs) .games-analytics-row { margin: 10px 0 24px; }
+
+/* The one big button, above the menu bar */
+:where(.tabs) .home-main-action {
+  display: block;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom, 0px));
+  z-index: 140;
+  padding: 10px max(16px, calc((100% - (var(--column) - 32px)) / 2));
+  background: #1c140c;
+  border-top: 1px solid var(--border);
+}
+:where(.tabs) .home-main-action button {
+  width: 100%;
+  min-height: 52px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 800 19px var(--font);
+  cursor: pointer;
+}
+:where(.tabs) .home-main-action button:active { filter: brightness(.92); }
+:where(.tabs) #view-home { padding-bottom: 84px; }
+
+/* Home: with a player, the name form is in Settings and only the PGN form stays */
+:where(.tabs) #view-home.has-player #section-analysis .search-card:not(#pgn-card), :where(.tabs) #section-analysis .home-depth { display: none; }
+/* Backup and export are in Settings */
+:where(.tabs) #my-games-where, :where(.tabs) #my-games-export, :where(.tabs) #view-my-games #drive-backup { display: none; }
+
+:where(.tabs) .home-call {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 14px;
+  border: 1px solid var(--border-2);
+  border-radius: 16px;
+  color: var(--text-2);
+  font-size: 13px;
+  text-decoration: none;
+}
+:where(.tabs) .home-call span { flex: 1; }
+:where(.tabs) .home-call strong { margin-right: 6px; font-size: 14px; color: var(--text); }
+:where(.tabs) .home-call .icon:first-child { color: var(--accent); }
+
+:where(.tabs) .home-pgn-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 52px;
+  margin-top: 10px;
+  padding: 8px 14px;
+  background: none;
+  border: 1px solid var(--border-2);
+  border-radius: 16px;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+:where(.tabs) .home-pgn-toggle[aria-expanded="true"] .icon { transform: rotate(180deg); }
+:where(.tabs) #pgn-card:not(.open) { display: none; }
+:where(.tabs) #pgn-card { margin-top: 10px !important; } /* over its inline desktop margin */
+:where(.tabs) #pgn-card .search-card-title, :where(.tabs) #section-analysis .search-card-sub { display: none; }
+/* Chess.com name and button share one row */
+:where(.tabs) #section-analysis .search-card:not(#pgn-card) .search-row { flex-direction: row; gap: 8px; margin-top: 10px; }
+:where(.tabs) #section-analysis .search-card:not(#pgn-card) .btn { width: auto; padding: 12px 16px; }
+:where(.tabs) #section-analysis .search-card:not(#pgn-card) .btn-arrow { display: none; }
+:where(.tabs) #section-analysis .input-wrap { min-width: 0; }
+:where(.tabs) #section-analysis .input-wrap input { font-size: 16px; } /* iOS zooms the page below 16px */
+:where(.tabs) #section-analysis { padding: 10px 0 0; min-height: 0; background: none; }
+:where(.tabs) #section-analysis .search-card { padding: 14px; border-radius: 16px; box-shadow: none; }
+:where(.tabs) #section-analysis .search-card-title { font-size: 17px; }
+:where(.tabs) #section-analysis .search-card-sub { margin-bottom: 12px; }
+:where(.tabs) #section-analysis .pgn-input { min-height: 0; height: 84px; }
+:where(.tabs) #section-analysis .btn { justify-content: center; }
+:where(.tabs) #section-analysis .section-container { max-width: var(--column); padding: 0 16px; }
+
+/* Narrow phones: Home and the menu bar about 10% smaller, so they take up the same share
+   of the screen as on larger phones. Anything to tap stays at least 40px high. */
+@media (max-width: 379px) {
+  :root:where(.tabs) { --tab-bar: 50px; }
+  :where(.tabs) .tab-link { gap: 2px; }
+  :where(.tabs) .tab-link .icon { width: 21px; height: 21px; }
+  :where(.tabs) .mobile-home-brand { min-height: 44px; }
+  :where(.tabs) .home-continue { gap: 12px; margin-top: 8px; padding: 10px; border-radius: 14px; }
+  :where(.tabs) .mini-board { width: 108px; height: 108px; }
+  :where(.tabs) .home-continue-label { margin-bottom: 5px; }
+  :where(.tabs) .home-continue-text strong { font-size: 15px; }
+  :where(.tabs) .home-continue-info { margin-top: 5px; }
+  :where(.tabs) .home-section { margin-top: 12px; }
+  :where(.tabs) .home-section h2 { font-size: 15px; }
+  :where(.tabs) .home-section h2 button, :where(.tabs) .home-section h2 a { min-height: 40px; margin: -4px 0; }
+  :where(.tabs) .home-strip { gap: 8px; margin-top: 4px; }
+  :where(.tabs) .home-rating { flex-basis: 92px; gap: 0; padding: 7px 4px; }
+  :where(.tabs) .home-rating span { font-size: 21px; }
+  :where(.tabs) .home-rating strong { font-size: 17px; }
+  :where(.tabs) .home-rating small, :where(.tabs) .home-game small { font-size: 12px; }
+  :where(.tabs) .home-game { gap: 10px; min-height: 56px; padding: 6px 0; }
+  :where(.tabs) .home-game-kind { width: 24px; font-size: 19px; }
+  :where(.tabs) .home-game-who { font-size: 14.5px; }
+  :where(.tabs) .home-game-review { width: 40px; height: 40px; font-size: 19px; line-height: 40px; }
+  :where(.tabs) .home-main-action { padding-top: 7px; padding-bottom: 7px; }
+  :where(.tabs) .home-main-action button { min-height: 46px; font-size: 17px; }
+  :where(.tabs) #view-home { padding-bottom: 70px; }
+}
+
+/* The top nav is hidden on phones; the menu bar replaces it. A review and a game being
+   recorded have their own docked buttons there, and their own way back. */
+:where(.tabs) .tab-bar { display: flex; }
+:where(.tabs) .nav-sandwich, :where(.tabs) body.is-reviewing .nav-sandwich { display: none; }
+:where(.tabs) body { padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom, 0px)); }
+:where(.tabs) body.is-reviewing, :where(.tabs) body:has(#view-record.active #rec-game:not(.hidden)) { padding-bottom: 0; }
+:where(.tabs) body.is-reviewing .tab-bar, :where(.tabs) body:has(#view-record.active #rec-game:not(.hidden)) .tab-bar { display: none; }
+:where(.tabs) .view { min-height: calc(100dvh - var(--tab-bar) - env(safe-area-inset-bottom, 0px)); }
+/* Title only: Home has the refresh, Settings the depth */
+:where(.tabs) #view-games .page-header { position: relative; padding: 4px 16px 0; gap: 10px; }
+:where(.tabs) #view-games .page-header > :first-child { min-height: 52px; }
+
+/* ── Reclaim vertical header space on mobile ── */
+:where(.tabs) .header {
+  display: none !important;
+}
+:where(.tabs) .view {
+  padding-top: calc(8px + var(--safe-top)) !important;
+}
+:where(.stacked) #view-analysis {
+  padding-top: calc(6px + var(--safe-top)) !important; /* Tight top safety margin to maximize screen space */
+  display: block;
+}
+:where(.stacked) .analysis-topbar {
+  max-width: var(--review-column);
+  padding: 8px 12px 0;
+}
+:where(.stacked) .analysis-layout {
+  max-width: var(--review-column);
+  padding: 4px 0 20px; /* board runs edge to edge; .board-col children inset themselves */
+}
+:where(.stacked) .board-col > :not(.board-eval-wrap):not(.mobile-bottom-bar) {
+  width: calc(100% - 20px) !important;
+}
+:where(.stacked) .header-inner {
+  grid-template-columns: 1fr;
+}
+
+/* ── Mobile One-Line Player Cards ── */
+:where(.stacked) .player-bar {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  padding: 4px 6px !important;
+  width: 100% !important;
+  max-width: var(--review-column) !important;
+  background: transparent !important;
+  border: none !important;
+  margin: 0 !important;
+  height: auto !important;
+}
+:where(.stacked) .player-info {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+:where(.stacked) .player-info > div {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 6px !important;
+}
+:where(.stacked) .player-name {
+  font-size: 13.5px !important;
+  font-weight: 700 !important;
+  max-width: 150px !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+:where(.stacked) .player-rating {
+  font-size: 12px !important;
+  color: var(--text-3) !important;
+  font-weight: 500 !important;
+  margin: 0 !important;
+}
+:where(.stacked) .player-accuracy {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 4px !important;
+  margin: 0 !important;
+}
+:where(.stacked) .player-accuracy .acc-label {
+  display: none !important; /* Hide 'Accuracy' word on mobile */
+}
+:where(.stacked) .player-accuracy .acc-value {
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  background: var(--accent) !important; /* gold pill, dark text: 8:1 */
+  color: var(--on-accent) !important;
+  padding: 2px 6px !important;
+  border-radius: 4px !important;
+}
+:where(.stacked) .player-avatar {
+  width: 24px !important;
+  height: 24px !important;
+  font-size: 12px !important;
+  margin: 0 !important;
+}
+:where(.stacked) #player-bottom {
+  margin-top: 6px !important; /* Spacing breathing space below the chessboard */
+}
+
+/* ── Hide desktop sidebar controls on mobile ── */
+:where(.stacked) #desktop-board-controls,
+:where(.stacked) .sidebar-controls,
+:where(.stacked) .coach-panel--sidebar,
+:where(.stacked) .sidebar-header {
+  display: none !important;
+}
+
+/* ── Chess Coach Panel (Mobile Speech Bubble) ── */
+:where(.stacked) .coach-panel--mobile {
+  display: flex !important;
+  max-width: var(--review-column) !important;
+  margin-bottom: 4px !important;
+  gap: 12px !important;
+}
+/* Compact: rating and text run on together, so the moves get the space */
+:where(.stacked) .coach-panel--mobile .coach-avatar,
+:where(.stacked) .coach-panel--mobile .coach-bubble::before,
+:where(.stacked) .coach-panel--mobile .coach-bubble::after { display: none; }
+:where(.stacked) .coach-panel--mobile .coach-bubble { padding: 5px 10px; min-height: 50px; line-height: 1.4; }
+:where(.stacked) .coach-panel--mobile .coach-header { display: inline-flex; margin: 0 6px 0 0; vertical-align: middle; }
+:where(.stacked) .coach-panel--mobile .coach-text { display: inline; font-size: 13px; }
+:where(.stacked) .coach-panel--mobile.hidden {
+  display: none !important;
+}
+/* Phones have no sidebar header, so the top bar carries Back + opening during
+   review. Selector matches the specificity of the desktop "hide" rule it overrides. */
+:where(.stacked) body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
+  display: flex;
+  min-height: 44px;
+  margin-top: 6px;
+  padding: 0 16px;
+}
+:where(.stacked) body.is-reviewing #view-analysis.is-reviewing .analysis-topbar .back-btn {
+  min-height: 36px;
+}
+:where(.stacked) body.is-reviewing #view-analysis.is-reviewing .analysis-topbar .meta-opening {
+  text-align: right;
+}
+
+/* Slim eval bar: the board is the content */
+:where(.stacked) .board-eval-wrap { gap: 2px; }
+:where(.stacked) .eval-bar-wrap,
+:where(.stacked) .eval-bar-bg { width: 22px; }
+:where(.stacked) .eval-bar-bg,
+:where(.stacked) .eval-bar-fill { border-radius: 0; }
+:where(.stacked) .eval-bar-label { font-size: 8.5px; letter-spacing: -0.4px; }
+
+/* ── Engine lines under the board (tap one to add it as a variation) ── */
+:where(.stacked) .mobile-engine-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+  min-height: 28px; /* nothing below shifts while Stockfish thinks */
+}
+:where(.stacked) .mobile-engine-lines.expanded { min-height: 90px; }
+:where(.stacked) .mobile-engine-lines:not(.expanded) > :nth-child(n+2) { display: none; }
+:where(.stacked) .mobile-engine-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 6px;
+}
+:where(.stacked) .btn-more-lines {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 28px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+/* Late in a game the captured pieces shrink, never the clock or accuracy */
+:where(.stacked) .player-info, :where(.stacked) .player-info > div:last-child { min-width: 0; overflow: hidden; }
+:where(.stacked) .player-info > .player-avatar { flex-shrink: 0; }
+:where(.stacked) .player-info .captured-row { min-width: 0; overflow: hidden; white-space: nowrap; }
+:where(.stacked) .btn-more-lines[aria-expanded="true"] .icon { transform: rotate(180deg); }
+:where(.stacked) .mobile-engine-lines .engine-line-item {
+  min-height: 28px;
+  padding: 2px 8px;
+  color: var(--text);
+}
+:where(.stacked) .mobile-engine-lines .line-eval {
+  order: -1;
+  min-width: 46px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: var(--text);
+  color: var(--on-accent);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+:where(.stacked) .mobile-engine-lines .line-rank { display: none; }
+:where(.stacked) .mobile-engine-lines .line-pv { color: var(--text-2); }
+
+/* The docked gold button says "Back to game" while in a side line */
+:where(.stacked) .main-line-btn { display: none; }
+
+/* ── Flip / Best / Retry ── */
+:where(.stacked) .mobile-tools-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+:where(.stacked) .mobile-tools-row .mobile-action-btn {
+  flex-direction: row;
+  gap: 6px;
+  font-size: 13px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+:where(.stacked) .ctrl-btn-mobile {
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  height: 48px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  cursor: pointer;
+  flex: 1 1 48px;
+  min-width: 44px;
+}
+:where(.stacked) .ctrl-btn-mobile:active {
+  background: var(--border-2);
+}
+:where(.stacked) .mobile-moves-scroll {
+  display: flex;
+  align-items: center;
+  gap: 2px 0;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  height: 80px; /* until sizeMobileMoves() measures the real space */
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px 6px;
+  background: var(--panel-head);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  -webkit-overflow-scrolling: touch;
+}
+/* Hide scrollbar elements */
+:where(.stacked) .mobile-moves-scroll::-webkit-scrollbar {
+  display: none;
+}
+:where(.stacked) .mobile-moves-scroll {
+  -ms-overflow-style: none;  /* IE and Edge */
+  scrollbar-width: none;  /* Firefox */
+}
+/* Two full moves to a row, White and Black in their own columns */
+:where(.stacked) .mobile-move-pair { display: flex; align-items: center; flex: 0 0 50%; min-width: 0; }
+:where(.stacked) .mobile-move-num { flex: 0 0 26px; font-size: 13px; text-align: right; }
+:where(.stacked) .mobile-move-item {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 calc(50% - 13px);
+  min-height: 32px;
+  padding: 3px 2px 3px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+:where(.stacked) .starts-black > .mobile-move-num + .mobile-move-item { margin-left: calc(50% - 13px); }
+:where(.stacked) .mobile-variation .mobile-move-pair { flex: 0 0 auto; }
+:where(.stacked) .mobile-variation .mobile-move-pair .mobile-move-item { flex: 0 0 auto; margin-left: 0; }
+@media (max-width: 340px) {
+  :where(.stacked) .mobile-move-num { flex-basis: 21px; font-size: 12px; }
+  :where(.stacked) .mobile-move-item { font-size: 14px; gap: 2px; padding: 3px 0 3px 3px; }
+  :where(.stacked) .mobile-bottom-bar { gap: 4px; }
+  :where(.stacked) .mobile-bottom-bar .ctrl-btn-mobile { min-width: 40px; }
+}
+/* Routine moves stay quieter, but readable */
+:where(.stacked) .mobile-move-item .cls-mark--quiet { opacity: .8; filter: none; }
+/* An explored line: its own indented rows, so the game around it stays readable */
+:where(.stacked) .mobile-variation {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1 1 100%;
+  gap: 2px 6px;
+  margin-left: 6px;
+  padding: 2px 0 2px 6px;
+  border-left: 3px solid var(--accent);
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 0 6px 6px 0;
+}
+:where(.stacked) .mobile-move-item.active {
+  color: var(--text) !important;
+  background: var(--border-2);
+  font-weight: 700;
+  text-decoration: underline;
+}
+:where(.stacked) .mobile-move-item .cls-mark {
+  width: auto;
+  font-size: 12px;
+}
+:where(.stacked) .mobile-move-num {
+  color: var(--text-3);
+  font-weight: 600;
+}
+
+/* ── Mobile Bottom Actions Toolbar ── */
+:where(.stacked) .mobile-bottom-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: var(--panel-head);
+  padding: 6px 8px !important;
+  border-radius: 14px;
+  border: 1px solid var(--border-2);
+  box-shadow: var(--shadow-lg);
+  /* Docked to the bottom of the screen so Next / Flip / Best stay reachable
+     on short phones and while reading the summary further down the page. */
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(8px, calc(env(safe-area-inset-bottom, 0px) - 16px)); /* just above the home indicator */
+  width: min(var(--review-column), calc(100% - 24px));
+  margin: 0 !important;
+  z-index: 200; /* under the More sheet (240) */
+}
+/* Room at the end of the page so the docked bar never covers the last card */
+:where(.stacked) body.is-reviewing #analysis-result.analysis-layout {
+  padding-bottom: calc(150px + env(safe-area-inset-bottom, 0px));
+}
+:where(.stacked) .mobile-action-btn {
+  background: transparent;
+  border: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 44px;
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 11px;
+  font-family: var(--font);
+  flex: 1;
+}
+:where(.stacked) .mobile-action-icon {
+  width: 20px;
+  height: 20px;
+}
+:where(.stacked) .mobile-action-btn:active,
+:where(.stacked) .mobile-action-btn.active {
+  color: var(--accent);
+}
+:where(.stacked) .mobile-action-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+:where(.stacked) .mob-call-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 12px;
+  border-radius: 10px;
+  font: 600 14px var(--font);
+  cursor: pointer;
+}
+:where(.stacked) .btn-mobile-primary-next {
+  background: var(--accent);
+  border: none;
+  border-radius: 10px;
+  color: var(--on-accent);
+  font-family: var(--font);
+  font-size: clamp(13px, 3.6vw, 14px);
+  line-height: 1.2;
+  font-weight: 700;
+  min-height: 48px;
+  padding: 0 6px;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(212,160,85,0.25);
+  flex: 0 0 clamp(76px, 28.7vw, 112px); /* fixed, so the step buttons don't shift as its label changes */
+  text-align: center;
+}
+:where(.stacked) .btn-mobile-primary-next:active {
+  filter: brightness(0.92);
+  transform: translateY(1px);
+}
+
 @media (max-width: 600px) {
   .search-row { flex-direction: column; }
   .games-grid { grid-template-columns: 1fr; }
@@ -3508,101 +3491,65 @@ button.engine-line-clickable:focus-visible {
   .acc-value {
     font-size: 15px !important;
   }
+}
 
-  /* ── Mobile Game Review Card (Whitespace Use) ── */
-  .mobile-review-card {
-    display: block !important;
-    background: var(--panel) !important;
-    border: 1.5px solid var(--border) !important;
-    border-radius: 12px !important;
-    padding: 12px 14px !important;
-    margin-top: 16px !important;
-    margin-bottom: 8px !important;
-    width: 100% !important;
-    max-width: 480px !important;
-    box-shadow: var(--shadow) !important;
-  }
-  .mob-review-header {
-    font-size: 12px !important;
-    font-weight: 700 !important;
-    color: var(--text-2) !important;
-    margin-bottom: 8px !important;
-    text-transform: uppercase !important;
-    letter-spacing: 0.5px !important;
-    border-bottom: 1.5px solid var(--border) !important;
-    padding-bottom: 4px !important;
-  }
-  /* The summary flows with the page — no scroll box nested inside the page scroll */
-  .mob-review-scroll-area {
-    overflow: visible !important;
-  }
-  .mobile-review-card .rt-row {
-    min-height: 40px; /* comfortable tap rows */
-  }
-  .mobile-review-card button.rt-count {
-    min-width: 44px;
-    height: 32px;
-  }
+/* ── Mobile Game Review Card (Whitespace Use) ── */
+:where(.stacked) .mobile-review-card {
+  display: block !important;
+  background: var(--panel) !important;
+  border: 1.5px solid var(--border) !important;
+  border-radius: 12px !important;
+  padding: 12px 14px !important;
+  margin-top: 16px !important;
+  margin-bottom: 8px !important;
+  width: 100% !important;
+  max-width: 480px !important;
+  box-shadow: var(--shadow) !important;
+}
+:where(.stacked) .mob-review-header {
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  color: var(--text-2) !important;
+  margin-bottom: 8px !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.5px !important;
+  border-bottom: 1.5px solid var(--border) !important;
+  padding-bottom: 4px !important;
+}
+/* The summary flows with the page — no scroll box nested inside the page scroll */
+:where(.stacked) .mob-review-scroll-area {
+  overflow: visible !important;
+}
+:where(.stacked) .mobile-review-card .rt-row {
+  min-height: 40px; /* comfortable tap rows */
+}
+:where(.stacked) .mobile-review-card button.rt-count {
+  min-width: 44px;
+  height: 32px;
+}
 
-  /* Mobile review chart styling */
-  .mob-chart-section {
-    margin-top: 14px !important;
-    margin-bottom: 12px !important;
-    width: 100% !important;
-  }
-  .mob-chart-label {
-    font-size: 10.5px !important;
-    font-weight: 700 !important;
-    color: var(--text-3) !important;
-    margin-bottom: 6px !important;
-    text-transform: uppercase !important;
-    letter-spacing: 0.5px !important;
-  }
-  .mob-chart-wrap {
-    position: relative !important;
-    height: 100px !important;
-    width: 100% !important;
-    background: var(--card-2) !important;
-    border: 1px solid var(--border) !important;
-    border-radius: 8px !important;
-    padding: 6px !important;
-  }
-
-  /* Metadata Info grid styling */
-  .mob-info-grid {
-    display: grid !important;
-    grid-template-columns: repeat(3, 1fr) !important;
-    gap: 8px !important;
-    margin-top: 12px !important;
-    border-top: 1.5px solid var(--border) !important;
-    padding-top: 10px !important;
-  }
-  .mob-info-item {
-    display: flex !important;
-    flex-direction: column !important;
-    align-items: center !important;
-    background: var(--card-2) !important;
-    border: 1px solid var(--border) !important;
-    padding: 6px 4px !important;
-    border-radius: 6px !important;
-  }
-  .mob-info-label {
-    font-size: 9.5px !important;
-    color: var(--text-3) !important;
-    font-weight: 600 !important;
-    text-transform: uppercase !important;
-  }
-  .mob-info-value {
-    font-size: 11.5px !important;
-    font-weight: 700 !important;
-    color: var(--text-2) !important;
-    margin-top: 2px !important;
-    max-width: 100% !important;
-    overflow: hidden !important;
-    text-overflow: ellipsis !important;
-    white-space: nowrap !important;
-    text-align: center !important;
-  }
+/* Mobile review chart styling */
+:where(.stacked) .mob-chart-section {
+  margin-top: 14px !important;
+  margin-bottom: 12px !important;
+  width: 100% !important;
+}
+:where(.stacked) .mob-chart-label {
+  font-size: 10.5px !important;
+  font-weight: 700 !important;
+  color: var(--text-3) !important;
+  margin-bottom: 6px !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.5px !important;
+}
+:where(.stacked) .mob-chart-wrap {
+  position: relative !important;
+  height: 100px !important;
+  width: 100% !important;
+  background: var(--card-2) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 8px !important;
+  padding: 6px !important;
 }
 
 /* Hide review card on desktop */
@@ -4930,7 +4877,7 @@ input[type="date"].club-input::-webkit-date-and-time-value { text-align: left; }
 .club-note.is-error { color: #fca5a5; }
 
 .my-games-backup { margin-top: 16px; text-decoration: none; }
-@media (min-width: 901px) { .my-games-backup { display: none; } }
+:where(html:not(.tabs)) .my-games-backup { display: none; }
 
 .settings-group { margin-top: 14px; padding: 14px; background: var(--card); border: 1px solid var(--border-2); border-radius: 16px; }
 .settings-group h3 { margin-bottom: 10px; font-size: 16px; }
@@ -5159,69 +5106,167 @@ button.footer-link { padding: 0; }
 @media (min-width: 901px) {
   .sheet-backdrop { align-items: center; }
   .sheet { border-radius: var(--radius-lg); }
-  .rec-game { max-width: 1040px; }
-  .rec-game:not(.hidden) {
+}
+:where(html:not(.stacked)) .rec-game { max-width: 1040px; }
+:where(html:not(.stacked)) .rec-game:not(.hidden) {
+  display: grid;
+  grid-template-columns: minmax(320px, min(600px, calc(100vh - 240px))) minmax(300px, 1fr);
+  column-gap: 24px;
+  align-items: start;
+}
+:where(html:not(.stacked)) .rec-game .club-head, :where(html:not(.stacked)) .rec-game .rec-names { grid-column: 1 / -1; }
+:where(html:not(.stacked)) .rec-status { margin-top: 0; }
+:where(html:not(.stacked)) .rec-moves { height: 240px; }
+:where(.tabs) #view-my-games .club-head { gap: 8px; }
+:where(.tabs) #view-my-games .club-head h2 { font-size: clamp(17px, 5.4vw, 22px); white-space: nowrap; }
+:where(.tabs) #view-my-games .club-head button { min-height: 44px; padding: 6px clamp(6px, 2.2vw, 14px); font-size: 13px; white-space: nowrap; }
+:where(.tabs) #my-games-export, :where(.tabs) #rec-edit { min-height: 44px; }
+:where(.tabs) .my-game [data-delete] { display: grid; place-items: center; width: 44px; min-height: 44px; padding: 0; border-color: transparent; background: none; color: var(--text-2); }
+:where(.tabs) .my-game [data-delete] span { display: none; }
+:where(.tabs) .my-game [data-delete] .icon { display: block; width: 20px; height: 20px; }
+:where(.tabs) .my-games-empty { display: block; margin: 4px 0 24px; font-size: 14px; color: var(--text-2); }
+:where(.tabs) .my-games-empty .btn { width: 100%; min-height: 48px; margin-top: 12px; justify-content: center; }
+
+/* Easier to tap */
+:where(.tabs) .back-btn { min-height: 44px; }
+:where(.tabs) .home-player { min-width: 44px; text-align: right; }
+
+/* Play */
+:where(.tabs) #view-play .bot-selector-card p, :where(.tabs) #view-play .pvp-challenge-card p { font-size: 14px; line-height: 1.45; color: var(--text-2); }
+:where(.tabs) #view-play h3 { font-size: 16px; }
+:where(.tabs) .bot-select-dropdown, :where(.tabs) .pvp-challenge-row input { min-height: 48px; font-size: 16px; color: var(--text); }
+:where(.tabs) .pvp-challenge-row button, :where(.tabs) .bot-selector-row button { min-height: 48px; }
+:where(.tabs) .pvp-challenge-status { font-size: 14px; color: var(--text-2); }
+:where(.tabs) .kpi-hint { font-size: 12px; color: var(--text-2); }
+:where(.tabs) .saved-games-header { font-size: 13px; color: var(--text-2); }
+:where(.tabs) .pvp-pending-item, :where(.tabs) .pvp-pending-item.empty { font-size: 14px; color: var(--text-2); }
+:where(.tabs) .pvp-pending-item button { min-height: 44px; font-size: 14px; }
+:where(.tabs) .pvp-pending-card:has(.pvp-pending-list:empty) { display: none; }
+
+/* Tables in the guides: one block per command instead of three narrow columns */
+:where(.stacked) .command-table, :where(.stacked) .command-table tbody, :where(.stacked) .command-table tr, :where(.stacked) .command-table td { display: block; }
+:where(.stacked) .command-table thead { display: none; }
+:where(.stacked) .command-table tr { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+:where(.stacked) .command-table tr:last-child { border-bottom: 0; }
+:where(.stacked) .command-table td { padding: 2px 0; border: 0; overflow-wrap: anywhere; }
+:where(.stacked) .command-table td:first-child { color: var(--text); }
+:where(.stacked) .command-table td:last-child::before { content: "→ "; color: var(--accent); }
+:where(.stacked) .rec-game { padding: 0 10px calc(84px + env(safe-area-inset-bottom, 0px)); }
+/* Keeps the analysis switch clear of the docked buttons */
+:where(.stacked) .rec-status { margin: 6px 0 4px; }
+:where(.stacked) .rec-moves { height: 56px; }
+:where(.stacked) .rec-switch { margin-top: 8px; padding: 8px 14px; }
+:where(.stacked) .rec-switch span span { display: none; }
+:where(.stacked) .rec-dock {
+  position: fixed;
+  left: 10px;
+  right: 10px;
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  z-index: 50;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 8px;
+  background: var(--panel-head);
+  border: 1px solid var(--border-2);
+  border-radius: 14px;
+}
+
+/* ── Review buttons chosen in Settings (ReviewButtons in js/app-mode.js) ── */
+.tabs:not(.show-ends) :is(#btn-mobile-first, #btn-mobile-last, #btn-first, #btn-last),
+.tabs:not(.show-mistakes) :is(#btn-mobile-next-key:not(.back-to-game), .review-cta) { display: none; }
+/* Previous and Next are the ones used all the time: big, and always in the same place */
+:where(.stacked) .mobile-bottom-bar { flex-wrap: wrap; }
+:where(.stacked) :is(#btn-mobile-prev, #btn-mobile-next) { flex: 3 1 64px; height: 60px; background: var(--border-2); }
+/* The same beside the board, on a tablet held sideways */
+.tabs .sidebar-controls :is(#btn-prev, #btn-next) { flex: 1; min-width: 64px; height: 56px; background: var(--border-2); }
+.tabs .sidebar-controls :is(#btn-prev, #btn-next) .icon { width: 28px; height: 28px; }
+:is(#btn-mobile-prev, #btn-mobile-next, #btn-prev, #btn-next) { touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+:where(.stacked) :is(#btn-mobile-prev, #btn-mobile-next) .icon { width: 32px; height: 32px; }
+:where(.stacked) :is(#btn-mobile-first, #btn-mobile-last) { height: 60px; }
+.stacked.show-mistakes #btn-mobile-next-key { min-height: 60px; }
+/* With every button on, Next mistake gets its own row too */
+.stacked.show-mistakes.show-ends #btn-mobile-next-key { order: -1; flex: 1 0 100%; min-height: 44px; }
+@media (max-height: 700px) { /* small phones: the board needs the space */
+  .stacked .mobile-bottom-bar button { height: 52px; min-height: 44px; }
+  .stacked .mobile-bottom-bar #btn-mobile-next-key { height: 44px; }
+  .stacked:not(.show-mistakes):not(.show-ends) #btn-mobile-next-key.back-to-game { order: 0; flex: 0 0 104px; height: 52px; }
+}
+/* "Back to game" gets a row above them, so they don't move under the thumb */
+.stacked:not(.show-mistakes) #btn-mobile-next-key.back-to-game { order: -1; flex: 1 0 100%; min-height: 44px; }
+.settings-check {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  border-top: 1px solid var(--border);
+  font-size: 15px;
+}
+.settings-check input { width: 24px; height: 24px; accent-color: var(--accent); color-scheme: dark; }
+
+/* ── Tablets ── */
+@media (min-width: 700px) {
+  :root:where(.tabs) { --column: 720px; }
+  .tabs .club-page { max-width: var(--column); }
+  .stacked .rec-game { max-width: min(860px, calc(100dvh - 430px)); } /* the board and what is under it fit the screen */
+  .tabs #view-play .play-section { grid-template-columns: minmax(0, 1fr); }
+}
+/* Held sideways: Home shows the last review and ratings beside the games */
+@media (min-width: 1000px) {
+  :root:where(.tabs) { --column: 1080px; }
+  .tabs .club-page:not(.rec-game), .tabs #view-play .play-section { max-width: 720px; }
+  .tabs .mobile-home:not(.mobile-home--call) {
     display: grid;
-    grid-template-columns: minmax(320px, min(600px, calc(100vh - 240px))) minmax(300px, 1fr);
-    column-gap: 24px;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    grid-template-rows: repeat(6, auto) 1fr;
+    column-gap: 32px;
     align-items: start;
   }
-  .rec-game .club-head, .rec-game .rec-names { grid-column: 1 / -1; }
-  .rec-status { margin-top: 0; }
-  .rec-moves { height: 240px; }
+  .tabs .mobile-home > * { grid-column: 1; }
+  .tabs .mobile-home > .mobile-home-brand { grid-column: 1 / -1; }
+  .tabs .mobile-home > #home-history { grid-column: 2; grid-row: 2 / span 6; margin-top: 8px; }
 }
-@media (max-width: 900px) {
-  #view-my-games .club-head { gap: 8px; }
-  #view-my-games .club-head h2 { font-size: clamp(17px, 5.4vw, 22px); white-space: nowrap; }
-  #view-my-games .club-head button { min-height: 44px; padding: 6px clamp(6px, 2.2vw, 14px); font-size: 13px; white-space: nowrap; }
-  #my-games-export, #rec-edit { min-height: 44px; }
-  .my-game [data-delete] { display: grid; place-items: center; width: 44px; min-height: 44px; padding: 0; border-color: transparent; background: none; color: var(--text-2); }
-  .my-game [data-delete] span { display: none; }
-  .my-game [data-delete] .icon { display: block; width: 20px; height: 20px; }
-  .my-games-empty { display: block; margin: 4px 0 24px; font-size: 14px; color: var(--text-2); }
-  .my-games-empty .btn { width: 100%; min-height: 48px; margin-top: 12px; justify-content: center; }
 
-  /* Easier to tap */
-  .back-btn { min-height: 44px; }
-  .home-player { min-width: 44px; text-align: right; }
-
-  /* Play */
-  #view-play .bot-selector-card p, #view-play .pvp-challenge-card p { font-size: 14px; line-height: 1.45; color: var(--text-2); }
-  #view-play h3 { font-size: 16px; }
-  .bot-select-dropdown, .pvp-challenge-row input { min-height: 48px; font-size: 16px; color: var(--text); }
-  .pvp-challenge-row button, .bot-selector-row button { min-height: 48px; }
-  .pvp-challenge-status { font-size: 14px; color: var(--text-2); }
-  .kpi-hint { font-size: 12px; color: var(--text-2); }
-  .saved-games-header { font-size: 13px; color: var(--text-2); }
-  .pvp-pending-item, .pvp-pending-item.empty { font-size: 14px; color: var(--text-2); }
-  .pvp-pending-item button { min-height: 44px; font-size: 14px; }
-  .pvp-pending-card:has(.pvp-pending-list:empty) { display: none; }
-
-  /* Tables in the guides: one block per command instead of three narrow columns */
-  .command-table, .command-table tbody, .command-table tr, .command-table td { display: block; }
-  .command-table thead { display: none; }
-  .command-table tr { padding: 12px 14px; border-bottom: 1px solid var(--border); }
-  .command-table tr:last-child { border-bottom: 0; }
-  .command-table td { padding: 2px 0; border: 0; overflow-wrap: anywhere; }
-  .command-table td:first-child { color: var(--text); }
-  .command-table td:last-child::before { content: "→ "; color: var(--accent); }
-  .rec-game { padding: 0 10px calc(84px + env(safe-area-inset-bottom, 0px)); }
-  /* Keeps the analysis switch clear of the docked buttons */
-  .rec-status { margin: 6px 0 4px; }
-  .rec-moves { height: 56px; }
-  .rec-switch { margin-top: 8px; padding: 8px 14px; }
-  .rec-switch span span { display: none; }
-  .rec-dock {
-    position: fixed;
-    left: 10px;
-    right: 10px;
-    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
-    z-index: 50;
-    max-width: 480px;
-    margin: 0 auto;
-    padding: 8px;
-    background: var(--panel-head);
-    border: 1px solid var(--border-2);
-    border-radius: 14px;
-  }
+/* ── Under the review table: what to take from the game, and the game itself ── */
+.review-insights { display: grid; gap: 8px; margin-top: 12px; }
+.insight {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card-2);
+  color: var(--text);
+  font: 400 13.5px/1.45 var(--font);
+  text-align: left;
 }
+button.insight { cursor: pointer; }
+.insight-title { font-size: 12px; font-weight: 700; color: var(--accent); }
+.game-facts { margin: 12px 0 0; border-top: 1px solid var(--border); }
+.game-facts div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.game-facts dt { flex-shrink: 0; color: var(--text-2); }
+.game-facts dd { margin: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+
+/* An app has no scroll bar down its side */
+.tabs, .tabs * { scrollbar-width: none; }
+.tabs::-webkit-scrollbar, .tabs *::-webkit-scrollbar { display: none; }
+
+/* A solid strip around the docked buttons: moves never slide right up to them or under them,
+   and a thumb that just misses a button hits nothing */
+:where(.stacked) :is(.mobile-bottom-bar, .rec-dock)::before {
+  content: "";
+  position: absolute;
+  inset: -12px -100vw -80px;
+  z-index: -1;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+}
+:where(.stacked) :is(.mobile-bottom-bar, .rec-dock) { box-shadow: none; }

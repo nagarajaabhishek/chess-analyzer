@@ -37,6 +37,10 @@ window.SettingsPage = (() => {
   }
 
   $("settings-player-form").addEventListener("submit", changePlayer);
+  for (const box of document.querySelectorAll("#view-settings [data-review-button]")) {
+    box.checked = ReviewButtons.isOn(box.dataset.reviewButton);
+    box.addEventListener("change", () => ReviewButtons.set(box.dataset.reviewButton, box.checked));
+  }
   $("settings-export").addEventListener("click", () => ClubGames.exportAll());
 
   return { show };

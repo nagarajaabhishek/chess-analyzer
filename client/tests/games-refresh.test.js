@@ -25,10 +25,11 @@ async function openList({ width = 1280 } = {}) {
   const listen = (name, fn) => { listeners[name] = fn; };
   const document = { hidden: false, addEventListener: listen };
   const window = { innerWidth: width, location: { hash: "#analysis" }, addEventListener: listen };
+  window.Layout = { get tabs() { return window.innerWidth <= 900; } };
   const state = {};
   class Clock extends Date { static now() { return now; } }
   const context = vm.createContext({
-    window, document, state, console,
+    window, Layout: window.Layout, document, state, console,
     Date: Clock,
     setInterval: fn => { everyMinute = fn; },
     LAST_USERNAME_KEY: "user",

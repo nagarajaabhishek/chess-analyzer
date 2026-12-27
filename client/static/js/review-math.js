@@ -102,96 +102,241 @@
     return Math.round(clamp(num / den, 0, 100) * 10) / 10;
   }
 
-  /** Piece values for sacrifice detection (pawn=1 … queen=9; king ignored). */
-  const PIECE_VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+  /** Piece values (pawn=1 … queen=9). The king is only ever the last to take. */
+  const PIECE_VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
 
-  function materialPoints(chess) {
-    let w = 0;
-    let b = 0;
-    const board = chess.board();
-    for (let r = 0; r < 8; r++) {
-      for (let c = 0; c < 8; c++) {
-        const sq = board[r][c];
-        if (!sq) continue;
-        const v = PIECE_VAL[sq.type] || 0;
-        if (sq.color === "w") w += v;
-        else b += v;
-      }
-    }
-    return { w, b };
+  /** What the side to move wins, in points, by starting an exchange on this square. */
+  function exchangeGain(chess, square) {
+    const target = chess.get(square);
+    const takes = chess.moves({ verbose: true }).filter(m => m.to === square && m.captured);
+    if (!target || !takes.length) return 0;
+    const cheapest = takes.reduce((a, b) => (PIECE_VAL[b.piece] < PIECE_VAL[a.piece] ? b : a));
+    chess.move(cheapest);
+    const reply = exchangeGain(chess, square);
+    chess.undo();
+    return Math.max(0, PIECE_VAL[target.type] - reply);
   }
 
-  /** True if mover lost ≥2 points of material on this ply (capture net / sacrifice). */
-  function isMaterialSacrifice(chessBefore, chessAfter, isWhite) {
-    const before = materialPoints(chessBefore);
-    const after = materialPoints(chessAfter);
-    const myBefore = isWhite ? before.w : before.b;
-    const myAfter = isWhite ? after.w : after.b;
-    const oppBefore = isWhite ? before.b : before.w;
-    const oppAfter = isWhite ? after.b : after.w;
-    const myLoss = myBefore - myAfter;
-    const oppLoss = oppBefore - oppAfter;
-    return myLoss >= 2 && myLoss > oppLoss;
+  /** The same position with the other side to move, to see what a move threatens. */
+  function passTurn(chess, Chess) {
+    const parts = chess.fen().split(" ");
+    parts[1] = parts[1] === "w" ? "b" : "w";
+    parts[3] = "-";
+    return new Chess(parts.join(" "));
   }
 
   /**
-   * Classify a move.
-   * @param {object} opts
-   * @param {number} opts.beforeWP mover win% before
-   * @param {number} opts.afterWP mover win% after
-   * @param {boolean} opts.isBest played engine #1
-   * @param {number} [opts.onlyMoveGap] PV1 win% − PV2 win% at the pre-move position
-   * @param {boolean} [opts.sacrificed] material sacrifice heuristic
-   * @param {boolean} [opts.opponentJustBlundered]
-   * @param {number}  [opts.plyIndex] 0-based ply index
-   * @param {boolean} [opts.missedMate] had a forced mate and did not play it
-   * @param {boolean} [opts.allowedMate] walked into a forced mate against us
+   * What a move sets up: "sacrifice" (gives up a piece), "mate" (threatens mate in one),
+   * "fork" (the moved piece attacks two things worth taking) or null.
    */
-  function classifyMove(opts) {
-    const beforeWP = opts.beforeWP;
-    const afterWP = opts.afterWP;
+  function moveIdea(fen, uci, Chess) {
+    const chess = new Chess(fen);
+    const threatened = chess.in_check() ? null : passTurn(chess, Chess); // what was hanging already
+    const move = chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+    if (!move || chess.game_over()) return null;
+    const pieces = [...new Set(chess.moves({ verbose: true })
+      .filter(m => m.captured && PIECE_VAL[m.captured] >= 3).map(m => m.to))];
+    // The piece that moved, or one this move leaves behind; not one that was lost anyway
+    const wasLost = square => (threatened
+      ? exchangeGain(threatened, square === move.to ? move.from : square) >= 2
+      : square !== move.to); // getting out of check
+    const offered = Math.max(0, ...pieces.filter(square => !wasLost(square)).map(square => exchangeGain(chess, square)));
+    if (offered - (PIECE_VAL[move.captured] || 0) >= 2) return "sacrifice";
+
+    const check = chess.in_check();
+    const next = passTurn(chess, Chess);
+    const attacks = next.moves({ verbose: true }).filter(m => m.from === move.to && m.captured && m.captured !== "k");
+    const forked = attacks.filter(m => exchangeGain(next, m.to) >= 2).length + (check ? 1 : 0);
+    if (forked >= 2 && !pieces.includes(move.to)) return "fork";
+    if (!check && next.moves().some(san => san.endsWith("#"))) return "mate";
+    return null;
+  }
+
+  /** Moves anyone would find: the only legal one, taking back, or taking something for free. */
+  function isObvious(fen, uci, previousUci, Chess) {
+    const chess = new Chess(fen);
+    const legal = chess.moves({ verbose: true });
+    if (legal.length < 2) return true;
+    const to = uci.slice(2, 4);
+    if (!chess.get(to)) return false;
+    return previousUci?.slice(2, 4) === to || exchangeGain(chess, to) >= 3;
+  }
+
+  /**
+   * The seven labels. The limits are the share of the winning chances a move gives away.
+   * Chess.com has Inaccuracy from 5% to 10% and Mistake to 20%; with one label for both, it starts at 7.5%.
+   * @param {object} o
+   * @param {number} o.beforeWP the player's winning chances with the best move
+   * @param {number} o.afterWP and with the move played
+   * @param {boolean} o.isBest it is the engine's first choice, or as good
+   * @param {number} [o.gap] how much worse the engine's second choice is
+   * @param {number} [o.secondWP] the winning chances with that second choice
+   * @param {string|null} [o.idea] see moveIdea()
+   * @param {boolean} [o.obvious] see isObvious()
+   * @param {boolean} [o.hardReply] the opponent has one good answer, and it isn't simply taking the piece
+   * @param {boolean} [o.onlyReply] that answer is all that saves them
+   * @param {string|null} [o.bestIdea] moveIdea() of the best move
+   */
+  function classifyMove(o) {
+    const drop = o.beforeWP - o.afterWP;
+    if (o.isBest || drop <= 2) {
+      // Not from a lost position, and not when everything wins
+      if (o.idea === "sacrifice" && !o.obvious && o.afterWP >= 50 && (o.secondWP ?? 100) <= 90) return "brilliant";
+    }
+    if (o.isBest) return (o.gap || 0) >= 12 && !o.obvious && o.afterWP >= 40 ? "great" : "best";
+    const trap = o.onlyReply || (o.hardReply && o.idea && o.idea !== o.bestIdea);
+    if (drop <= 10 && trap && !o.obvious && o.afterWP >= 30) return "tricky";
+    if (drop <= 7.5) return "good";
+    return drop <= 20 ? "mistake" : "blunder";
+  }
+
+  /**
+   * Label one move from the engine's lines before and after it.
+   * @param {object} move uci, color, eval_cp (White's side) and engine_lines (after the move)
+   * @param {Array} before the engine's lines for the position before it, best first
+   */
+  function labelMove(move, before, fenBefore, previousUci, Chess) {
+    const isWhite = move.color === "white";
+    const wp = cp => winPercentForSide(cp, isWhite);
+    const best = before?.[0];
+    const second = before?.[1];
+    const afterWP = wp(move.eval_cp);
+    if (!best) return { cls: "good", isBest: false, missed: false };
+    const beforeWP = wp(best.cp);
+    // Another move the engine scores exactly the same is just as good
+    const isBest = move.uci === best.uci || before.some(line => line.uci === move.uci && line.cp === best.cp);
+    const [reply, otherReply] = move.engine_lines || [];
     const drop = beforeWP - afterWP;
-    const isBest = !!opts.isBest;
-    const onlyMoveGap = opts.onlyMoveGap == null ? 0 : opts.onlyMoveGap;
-    const sacrificed = !!opts.sacrificed;
-    const opponentJustBlundered = !!opts.opponentJustBlundered;
-    const plyIndex = opts.plyIndex == null ? 999 : opts.plyIndex;
-    const missedMate = !!opts.missedMate;
-    const allowedMate = !!opts.allowedMate;
+    const replyGap = reply && otherReply && reply.uci.slice(2, 4) !== move.uci.slice(2, 4) && !/[+#]$/.test(move.san)
+      ? wp(otherReply.cp) - wp(reply.cp) : 0;
+    const idea = isBest || drop <= 10 ? moveIdea(fenBefore, move.uci, Chess) : null;
+    return {
+      isBest,
+      // The opponent had just gone wrong, and this move let most of it go
+      missed: !isBest && drop > 7.5 && beforeWP >= 65 && afterWP >= 35,
+      cls: classifyMove({
+        beforeWP, afterWP, isBest, idea,
+        gap: second ? beforeWP - wp(second.cp) : 0,
+        secondWP: second ? wp(second.cp) : undefined,
+        obvious: isObvious(fenBefore, move.uci, previousUci, Chess),
+        hardReply: replyGap >= 8,
+        onlyReply: replyGap >= 20,
+        bestIdea: idea ? moveIdea(fenBefore, best.uci, Chess) : null,
+      }),
+    };
+  }
 
-    // Mate outcomes dominate soft win% bands
-    if (allowedMate && !isBest) return "blunder";
-    if (missedMate && !isBest) {
-      // Failed to finish when mate was available
-      return opponentJustBlundered ? "miss" : "blunder";
+  /** Bump when the labels, accuracy or game rating change: saved reviews are then labelled again. */
+  const LABELS_VERSION = 1;
+  /** Labels that no longer exist, still stored with explored moves in saved reviews. */
+  const OLD_LABELS = { excellent: "good", book: "good", inaccuracy: "mistake", miss: "mistake" };
+
+  /** Set every label, count, accuracy and game rating of a review from its saved engine lines. */
+  function labelReview(result, Chess) {
+    const sides = { white: { counts: {}, acc: [] }, black: { counts: {}, acc: [] } };
+    let fen = result.start_fen || new Chess().fen();
+    result.moves.forEach((move, i) => {
+      const last = result.moves[i - 1];
+      const before = move.candidates?.length ? move.candidates : last?.engine_lines;
+      const side = sides[move.color];
+      if (before?.length) {
+        const { cls, isBest, missed } = labelMove(move, before, fen, last?.uci, Chess);
+        const wp = cp => winPercentForSide(cp, move.color === "white");
+        const beforeWP = wp(before[0].cp);
+        const lastSlip = last && (last.cls === "mistake" || last.cls === "blunder");
+        Object.assign(move, { cls, is_best: isBest, missed: missed && !!lastSlip });
+        move.best_uci = isBest ? null : before[0].uci;
+        move.best_san = isBest ? null : before[0].san;
+        move.move_accuracy = Math.round(moveAccuracyFromWinPercents(beforeWP, wp(move.eval_cp)) * 10) / 10;
+        side.acc.push({ acc: move.move_accuracy, beforeWP, plyIndex: i });
+      } else {
+        move.cls = OLD_LABELS[move.cls] || move.cls;
+      }
+      side.counts[move.cls] = (side.counts[move.cls] || 0) + 1;
+      fen = move.fen;
+    });
+    const renameLines = list => (list || []).forEach(m => {
+      if (Array.isArray(m)) return renameLines(m);
+      if (m.quality) m.quality = OLD_LABELS[m.quality] || m.quality;
+      renameLines(m.variations);
+    });
+    renameLines(result.root_variations);
+    result.moves.forEach(m => renameLines(m.variations));
+    for (const color of ["white", "black"]) {
+      const { counts, acc } = sides[color];
+      result[`${color}_counts`] = counts;
+      if (acc.length) result[`${color}_accuracy`] = gameAccuracyWeighted(acc);
+      result[`${color}_moves_rated`] = acc.length;
     }
+    result.labels = LABELS_VERSION;
+    return result;
+  }
 
-    // Miss: failed to punish a blunder (left ≥4% win on the table)
-    if (opponentJustBlundered && !isBest && drop >= 4) {
-      return "miss";
+  /**
+   * What a player can take from a game.
+   * turn: the move that gave away the most winning chances.
+   * habit: the one pattern in this player's mistakes that stands out, or null.
+   */
+  function insights(moves, color) {
+    let turn = null;
+    moves.forEach((move, index) => {
+      const before = moves[index - 1]?.eval_cp ?? 0;
+      const wp = cp => winPercentForSide(cp, move.color === "white");
+      const drop = wp(before) - wp(move.eval_cp);
+      if ((move.cls === "mistake" || move.cls === "blunder") && drop >= 15 && drop > (turn?.drop || 0))
+        turn = { index, move, drop, before: Math.round(wp(before)), after: Math.round(wp(move.eval_cp)) };
+    });
+
+    const mine = moves.filter(m => m.color === color);
+    const isError = m => m.cls === "mistake" || m.cls === "blunder";
+    const errors = mine.filter(isError);
+    if (errors.length < 3) return { turn, habit: null };
+    const most = Math.ceil(errors.length * 0.6);
+    const seconds = text => String(text).split(":").reduce((sum, part) => sum * 60 + parseFloat(part), 0);
+    const count = n => (n === errors.length ? `All ${n}` : `${n} of ${errors.length}`);
+
+    const start = Math.max(0, ...mine.filter(m => m.clk).map(m => seconds(m.clk)));
+    const low = errors.filter(m => m.clk && seconds(m.clk) < start * 0.1).length;
+    if (low >= most) return { turn, habit: `${count(low)} mistakes came with almost no time left. Play the early moves faster to save time for later.` };
+
+    const average = list => list.reduce((sum, m) => sum + m.duration, 0) / list.length;
+    const timed = list => list.filter(m => m.duration != null);
+    const others = timed(mine.filter(m => !isError(m)));
+    if (timed(errors).length === errors.length && others.length >= 5) {
+      const [wrong, right] = [average(errors), average(others)];
+      if (right >= 4 && wrong <= right * 0.6)
+        return { turn, habit: `Mistakes were played in ${Math.max(1, Math.round(wrong))} seconds on average, other moves in ${Math.round(right)}. Take a second look before a quick move.` };
     }
-
-    // Brilliant: best + real sacrifice + eval holds in a non-losing seat
-    if (isBest && sacrificed && drop <= 2 && afterWP >= 45 && onlyMoveGap >= 2) {
-      return "brilliant";
+    // A phase is only a pattern when it isn't simply where most of the moves were
+    const pieces = m => m.fen.split(" ")[0].replace(/[^nbrqNBRQ]/g, "").length;
+    const phases = [
+      ["opening", m => m.move_num <= 10, "Look up the main ideas of this opening."],
+      ["endgame", m => m.move_num > 10 && pieces(m) <= 6, "Endgame practice would pay off."],
+    ];
+    for (const [name, inPhase, advice] of phases) {
+      const n = errors.filter(inPhase).length;
+      if (n >= most && n / errors.length > 1.3 * mine.filter(inPhase).length / mine.length)
+        return { turn, habit: `${count(n)} mistakes were in the ${name}. ${advice}` };
     }
+    const missed = errors.filter(m => m.missed).length;
+    if (missed >= 2) return { turn, habit: `${missed} times the opponent slipped and it wasn't used. After every move, ask what it left undefended.` };
+    return { turn, habit: null };
+  }
 
-    // Great: essentially the only good move and they found it
-    if (isBest && onlyMoveGap >= 12 && drop <= 1.5) {
-      return "great";
-    }
-
-    // Book: early phase, quiet, top-tier choice (theory proxy without a masters DB)
-    if (plyIndex < 16 && drop <= 1.5 && (isBest || drop <= 0.8) && afterWP >= 40 && afterWP <= 60) {
-      return "book";
-    }
-
-    if (isBest || drop <= 0.5) return "best";
-    if (drop <= 2) return "excellent";
-    if (drop <= 5) return "good";
-    if (drop <= 10) return "inaccuracy";
-    if (drop <= 20) return "mistake";
-    return "blunder";
+  /**
+   * How strong the play in one game was, as a Chess.com rating. An estimate: a single game says little,
+   * so it starts from the player's own rating when that is known.
+   * The numbers come from 202 rated Chess.com games between players rated 200 to 3000 (December 2026),
+   * scored with this file: accuracy is about 83.5 + 0.0023 × rating, and two games in three are within 4.7 of that.
+   */
+  function gameRating(result, color, ownRating) {
+    const accuracy = result[`${color}_accuracy`];
+    if (accuracy == null || !(result[`${color}_moves_rated`] >= 10)) return null;
+    const own = Number(ownRating);
+    const estimate = own >= 100
+      ? own + 300 * clamp((accuracy - (83.5 + 0.00235 * own)) / 4.7, -2.5, 2.5)
+      : -2314 + 45 * accuracy;
+    return Math.round(clamp(estimate, 100, 3200) / 50) * 50;
   }
 
   /** Legacy CPL bands (kept for server parity / fallback). */
@@ -233,7 +378,14 @@
     moveAccuracyFromWinPercents,
     gameAccuracyFromMoveAccuracies,
     gameAccuracyWeighted,
-    isMaterialSacrifice,
+    LABELS_VERSION,
+    exchangeGain,
+    moveIdea,
+    isObvious,
+    labelMove,
+    labelReview,
+    insights,
+    gameRating,
     classifyMove,
     classifyCpl,
     calculateAccuracyFromCpls,

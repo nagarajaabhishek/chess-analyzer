@@ -16,7 +16,7 @@ window.Widgets = (() => {
   // Raise the number when `summary` or WidgetData.swift changes; it is then rebuilt from the last review
   const KEY = "chessnow_widgets_1";
   const SHOWN_GAMES = 3;
-  const SHOWN_MARKS = ["brilliant", "great", "inaccuracy", "mistake", "miss", "blunder"];
+  const SHOWN_MARKS = ["brilliant", "great", "tricky", "mistake", "blunder"];
 
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (_) { /* start afresh */ }

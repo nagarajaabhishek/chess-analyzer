@@ -14,19 +14,19 @@ function arrow({ move, sideLine = false, lines = [{ uci: "c2c3" }, { uci: "d2c4"
     result: {}, showBestArrow: on, moveIndex: move ? 0 : -1, liveEvalLines: lines,
     currentVariationPath: sideLine ? [{ moveIdx: 3, varIdx: 0 }] : [],
   };
-  const context = vm.createContext({ state, getActiveMoves: () => (move ? [move] : []) });
+  const context = vm.createContext({ state, ERROR_CLS: new Set(["mistake", "blunder"]), getActiveMoves: () => (move ? [move] : []) });
   vm.runInContext(part("function displayCls(", "/** The game move an explored")
     + part("function arrowMove(", "function drawBoardArrow("), context);
   return context.arrowMove();
 }
 
 test("a bad game move points at the better move, and only at that", () => {
-  for (const cls of ["inaccuracy", "mistake", "miss", "blunder"])
+  for (const cls of ["mistake", "blunder"])
     assert.equal(arrow({ move: { cls, uci: "f8h6", best_uci: "g8h6" } }), "g8h6");
 });
 
 test("a fine game move and the start have no arrow", () => {
-  for (const cls of ["good", "excellent", "best", "great", "brilliant", "book"])
+  for (const cls of ["good", "best", "tricky", "great", "brilliant"])
     assert.equal(arrow({ move: { cls, uci: "f8h6", best_uci: "g8h6" } }), null);
   assert.equal(arrow({}), null);
 });

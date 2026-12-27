@@ -22,7 +22,7 @@ window.HomePage = (() => {
   let expanded = false;
   let scroll = 0;     // where the list was when a review opened
 
-  const phone = () => window.innerWidth <= 900;
+  const phone = () => Layout.tabs;
   const player = () => (localStorage.getItem(LAST_USERNAME_KEY) || "").trim();
   const same = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 

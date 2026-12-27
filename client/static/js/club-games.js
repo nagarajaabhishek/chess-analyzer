@@ -715,15 +715,17 @@ window.ClubGames = (() => {
   /** Where the games are and what happens to them when the phone is lost, in plain words. */
   function whereSaved() {
     if (!files()) return "Your games are saved in this browser on this device. Clearing site data deletes them, so export the ones you want to keep.";
+    // An iPad calls itself a Mac
+    const device = /iPad|Macintosh/.test(navigator.userAgent) ? "iPad" : "iPhone";
     return onAndroid()
       ? "Your games are saved on this phone. If Google backup is on, they are part of your phone's backup too, and come back when you set up a new phone or reinstall ChessNow. Without it, uninstalling ChessNow deletes them. Export the games you can't lose."
-      : "Your games are saved on this iPhone, and in the Files app under On My iPhone, ChessNow, games. If iCloud Backup is on, they are part of your iPhone's backup too, and come back when you restore it. Deleting ChessNow deletes them from this iPhone. Export the games you can't lose.";
+      : `Your games are saved on this ${device}, and in the Files app under On My ${device}, ChessNow, games. If iCloud Backup is on, they are part of your ${device}'s backup too, and come back when you restore it. Deleting ChessNow deletes them from this ${device}. Export the games you can't lose.`;
   }
 
   async function refreshList() {
     await saving;
     $("my-games-where").textContent = whereSaved();
-    if (window.innerWidth > 900) $("my-games-export").after($("drive-backup")); // Settings has it on phones
+    if (!Layout.tabs) $("my-games-export").after($("drive-backup")); // Settings has it on phones
     try {
       const ids = await store.ids();
       list = await Promise.all(ids.map(async id => fromPgn(id, await store.read(id).catch(() => null), { check: false })));
@@ -739,7 +741,7 @@ window.ClubGames = (() => {
   /** Phones: "Dec 24", with the year when it isn't this one. Larger screens keep yyyy-mm-dd. */
   function shownDate(date) {
     const [year, month, day] = (date || "").split("-").map(Number);
-    if (window.innerWidth > 900 || !year || !month || !day) return date;
+    if (!Layout.tabs || !year || !month || !day) return date;
     return new Date(year, month - 1, day).toLocaleDateString("en-US", {
       month: "short", day: "numeric", year: year === new Date().getFullYear() ? undefined : "numeric",
     });

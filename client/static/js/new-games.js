@@ -51,7 +51,7 @@ window.NewGames = (() => {
   /** The list on screen: { username, newest, reload }, or null when there is none. */
   function listOnScreen() {
     if (document.hidden) return null;
-    if (window.innerWidth <= 900) return window.HomePage?.listOnScreen() || null;
+    if (Layout.tabs) return window.HomePage?.listOnScreen() || null;
     if (window.location.hash !== "#games" || !state.username || !state.games?.length) return null;
     return { username: state.username, newest: state.games[0].url, reload: () => loadGames({ refresh: true }) };
   }
