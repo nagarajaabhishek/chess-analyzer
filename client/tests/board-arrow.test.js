@@ -20,13 +20,13 @@ function arrow({ move, sideLine = false, lines = [{ uci: "c2c3" }, { uci: "d2c4"
   return context.arrowMove();
 }
 
-test("a bad game move points at the better move, and only at that", () => {
-  for (const cls of ["mistake", "blunder"])
+test("a game move with a better one points at it, and only at that", () => {
+  for (const cls of ["good", "mistake", "blunder"])
     assert.equal(arrow({ move: { cls, uci: "f8h6", best_uci: "g8h6" } }), "g8h6");
 });
 
-test("a fine game move and the start have no arrow", () => {
-  for (const cls of ["good", "best", "tricky", "great", "brilliant"])
+test("the best and special moves and the start have no arrow", () => {
+  for (const cls of ["best", "tricky", "great", "brilliant"])
     assert.equal(arrow({ move: { cls, uci: "f8h6", best_uci: "g8h6" } }), null);
   assert.equal(arrow({}), null);
 });

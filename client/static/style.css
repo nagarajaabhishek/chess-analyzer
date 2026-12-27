@@ -1434,29 +1434,36 @@ body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
   text-align: center;
 }
 
-/* Loading — single centered column (board + progress) */
+/* Loading: the board is about as large as the review's, which then opens in its place.
+   Progress is beside it, or under it where the review is stacked. */
 .loading-screen {
   flex: 1 0 auto;
   width: 100%;
   display: flex;
-  padding: 12px 24px 28px;
+  padding: 12px 24px;
   box-sizing: border-box;
+  --loading-board: min(100dvh - 190px, 100vw - 420px, 900px);
 }
 .loading-panel {
   display: flex;
-  flex-direction: column;
-  align-items: center;
   justify-content: center;
-  gap: 22px;
+  gap: 24px;
   width: 100%;
-  max-width: 440px;
   /* auto margins centre the panel when there is room and never push its top
      (or the Cancel button) out of reach when the window is short */
   margin: auto;
 }
+.tabs .loading-screen { --loading-board: min(100dvh - 110px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px), 100vw - 420px, 960px); }
+.stacked .loading-screen {
+  padding: 8px 16px 16px;
+  --loading-board: min(100vw - 32px, 100dvh - 370px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px), 960px);
+}
+.stacked .loading-panel { flex-direction: column; align-items: center; gap: 16px; }
 /* Live board that plays the game through while it is analysed.
    Widths are 8k + 4: chessboard.js lays out 8 whole-pixel squares plus its own
    2px border, so these sizes fill the wrapper exactly. */
+.stacked .loading-info { flex: none; width: 100%; max-width: max(360px, var(--loading-board)); padding: 18px 16px; }
+#analysis-loading .loading-info .btn { align-self: center; }
 .loading-board-wrap {
   flex-shrink: 0;
   border-radius: var(--radius);
@@ -1465,21 +1472,23 @@ body.is-reviewing #view-analysis.is-reviewing .analysis-topbar {
   pointer-events: none;
 }
 .loading-board {
-  width: 324px;
+  width: calc(var(--loading-board)); /* browsers without round() */
+  width: calc(round(down, var(--loading-board) - 4px, 8px) + 4px);
 }
 @keyframes pulse { 0%,100% { opacity: .42; } 50% { opacity: .62; } }
 
-/* Short windows: shrink, then drop, the board so Cancel always stays on screen */
-@media (max-height: 760px) {
-  .loading-board { width: 228px; }
-  .loading-panel { gap: 14px; }
-}
+/* Very short windows, or nothing to show: only the card */
 @media (max-height: 560px) {
   .loading-board-wrap { display: none; }
 }
+.loading-panel:has(#analysis-load-error:not(.hidden)) .loading-board-wrap { display: none; }
 
 .loading-info {
-  width: 100%;
+  flex: 0 1 440px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   padding: 22px 26px 22px;
   text-align: center;
   background: rgba(36, 26, 15, 0.78);
@@ -3392,23 +3401,6 @@ button.engine-line-clickable:focus-visible {
   .acc-value { font-size: 18px; }
   .acc-label { font-size: 10px; }
 
-  /* Mobile Loading screen fixes */
-  .loading-screen {
-    align-items: center;
-    justify-content: flex-start;
-    padding: 16px 16px 24px;
-  }
-  .loading-panel {
-    max-width: 360px;
-    gap: 16px;
-  }
-  .loading-board {
-    width: 260px;
-  }
-  .loading-info {
-    padding: 20px 16px;
-  }
-
   /* Mobile Dashboard & KPI layout */
   .games-kpi-row {
     grid-template-columns: 1.5fr 1fr 1fr;
@@ -5205,15 +5197,49 @@ button.footer-link { padding: 0; }
 
 /* ── Tablets ── */
 @media (min-width: 700px) {
-  :root:where(.tabs) { --column: 720px; }
+  :root:where(.stacked) { --review-column: calc(100vw - 32px); } /* until the board is measured */
+  .tabs .loading-label { font-size: 24px; }
+  .tabs .loading-game { font-size: 16px; }
+  .tabs .loading-progress { font-size: 17px; }
+  .tabs .loading-meta { font-size: 14px; }
+  .tabs .loading-info .progress-bar-wrap { height: 10px; }
+
+  :root:where(.tabs) { --column: calc(min(100vw, 1440px) - 16px); } /* 24px at each side of what is on the page */
   .tabs .club-page { max-width: var(--column); }
-  .stacked .rec-game { max-width: min(860px, calc(100dvh - 430px)); } /* the board and what is under it fit the screen */
-  .tabs #view-play .play-section { grid-template-columns: minmax(0, 1fr); }
+
+  .tabs .home-strip { margin: 6px 0 0; padding: 0; gap: 12px; }
+  .tabs .home-rating { flex: 1 1 0; min-width: 0; padding: 14px 4px; }
+  .tabs .home-rating strong { font-size: 21px; }
+  .tabs .home-game { min-height: 68px; }
+  .tabs .home-game-who { font-size: 17px; }
+  .tabs .home-game small { font-size: 14px; }
+  .tabs .home-continue-text strong { font-size: 20px; }
+  .tabs .home-continue-info { font-size: 14px; }
+
+  .tabs .my-games-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+  .tabs .my-game { margin: 0; min-width: 0; }
+  .tabs .my-games-list > :not(.my-game) { grid-column: 1 / -1; }
+
+  .tabs .settings-page { columns: 2; column-gap: 16px; }
+  .tabs .settings-page .club-head { column-span: all; }
+  .tabs .settings-group { margin: 0 0 16px; padding: 18px; break-inside: avoid; }
+
+  .tabs .rec-form:not(.hidden) { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; }
+  .tabs .rec-form > :is(.club-head, .rec-form-actions, :has(textarea)) { grid-column: 1 / -1; }
+
+  .tabs #view-play .lobby-banner { max-width: none; margin-left: 16px; margin-right: 16px; }
+  .tabs #view-play .play-section { max-width: var(--column); padding: 20px 16px 40px; }
+  .tabs #view-play .play-section.app-only .home-pgn-toggle { grid-column: 1 / -1; margin-top: 0; }
+
+  /* The board and what is under it fit the screen */
+  .stacked .rec-game { max-width: min(100%, calc(100dvh - 400px)); }
+
+  /* Three full moves in each row, under the widest board that fits */
+  .stacked .mobile-moves-scroll > .mobile-move-pair { flex-basis: 33.33%; }
 }
+@media (max-width: 699px) { .play-phrases { display: none; } }
 /* Held sideways: Home shows the last review and ratings beside the games */
 @media (min-width: 1000px) {
-  :root:where(.tabs) { --column: 1080px; }
-  .tabs .club-page:not(.rec-game), .tabs #view-play .play-section { max-width: 720px; }
   .tabs .mobile-home:not(.mobile-home--call) {
     display: grid;
     grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
@@ -5224,7 +5250,29 @@ button.footer-link { padding: 0; }
   .tabs .mobile-home > * { grid-column: 1; }
   .tabs .mobile-home > .mobile-home-brand { grid-column: 1 / -1; }
   .tabs .mobile-home > #home-history { grid-column: 2; grid-row: 2 / span 6; margin-top: 8px; }
+  /* The last game on a board that fills the column down to the ratings */
+  .tabs .home-continue { position: relative; flex-direction: column; margin-top: 8px; padding: 16px; }
+  .tabs .home-continue .mini-board { width: min(100%, calc(100dvh - 540px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))); min-width: 180px; height: auto; aspect-ratio: 1; }
+  .tabs .home-continue-text { flex: none; width: 100%; padding-right: 32px; }
+  .tabs .home-continue-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tabs .home-continue-text > :is(strong, .home-continue-vs) { display: inline; font-size: 18px; } /* one line */
+  .tabs .home-continue > .icon { position: absolute; right: 16px; bottom: 32px; }
+
+  /* Recording: the board takes the height of the screen, the moves the rest */
+  html.tabs:not(.stacked) .rec-game { max-width: 1440px; }
+  html.tabs:not(.stacked) .rec-game:not(.hidden) { grid-template-columns: minmax(320px, min(64%, calc(100dvh - 140px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)))) minmax(300px, 1fr); }
+  html.tabs:not(.stacked) .rec-moves { height: max(160px, calc(100dvh - 480px)); }
 }
+
+/* Arrows on or off, always in sight on tablets. Phones have it under the moves and in Settings;
+   the computer website beside the engine lines. */
+.btn-arrows { display: none; }
+.tabs .sidebar-controls .btn-arrows { display: flex; }
+@media (min-width: 700px) {
+  .stacked.tabs .mobile-engine-wrap .btn-arrows { display: grid; }
+}
+.btn-arrows.active { color: #22c55e; border-color: #22c55e; }
+.tabs.show-ends .sidebar-controls .move-counter { display: none; } /* no room for both */
 
 /* ── Under the review table: what to take from the game, and the game itself ── */
 .review-insights { display: grid; gap: 8px; margin-top: 12px; }

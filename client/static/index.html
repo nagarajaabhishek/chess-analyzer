@@ -797,7 +797,20 @@
       <a href="tel:+14243776693" class="btn btn-primary play-call-link">📞 Call +1 (424) 377-6693</a>
       <p>You need no account. Your phone company's normal call rates apply, and the line takes calls from the US and Canada.</p>
     </div>
-    <a href="#voice-commands" class="home-pgn-toggle">What you can say
+    <!-- Tablets have room for the main phrases (style.css); phones keep the link -->
+    <div class="bot-selector-card play-phrases">
+      <h3>What you can say</h3>
+      <dl class="game-facts">
+        <div><dt>A move</dt><dd>"Knight to f3"</dd></div>
+        <div><dt>A capture</dt><dd>"Knight takes e5"</dd></div>
+        <div><dt>Castling</dt><dd>"Castle kingside"</dd></div>
+        <div><dt>Your pieces</dt><dd>"Repeat position"</dd></div>
+        <div><dt>One square</dt><dd>"What's on e4?"</dd></div>
+        <div><dt>The last move</dt><dd>"Last move"</dd></div>
+        <div><dt>Take back a move</dt><dd>"Takeback"</dd></div>
+      </dl>
+    </div>
+    <a href="#voice-commands" class="home-pgn-toggle">Everything you can say
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>
   </div>
 
@@ -1123,6 +1136,7 @@
         <div id="mobile-engine-lines" class="engine-lines-list mobile-engine-lines" aria-label="Best lines">
           <div class="engine-line-item empty">Loading evaluation…</div>
         </div>
+        <button type="button" class="btn-more-lines btn-arrows" aria-label="Arrows" title="Show the better move as an arrow"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19L18 6M8 6h10v10"/></svg></button>
         <button type="button" id="btn-more-lines" class="btn-more-lines" aria-label="Show more engine lines" aria-expanded="false" aria-controls="mobile-engine-lines">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
         </button>
@@ -1151,8 +1165,8 @@
           <span class="mobile-action-text">Flip</span>
         </button>
         <button type="button" class="mobile-action-btn" id="btn-mobile-show-best">
-          <svg class="icon mobile-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/></svg>
-          <span class="mobile-action-text">Best</span>
+          <svg class="icon mobile-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19L18 6M8 6h10v10"/></svg>
+          <span class="mobile-action-text">Arrows</span>
         </button>
         <button type="button" class="mobile-action-btn" id="btn-mobile-retry" title="Step back and try a better move">
           <svg class="icon mobile-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h10a5 5 0 0 1 0 10H8M4 9l4-4M4 9l4 4"/></svg>
@@ -1315,6 +1329,7 @@
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l6 6-6 6M17 6v12"/></svg>
           </button>
           <span class="ctrl-divider" aria-hidden="true"></span>
+          <button type="button" class="ctrl-btn btn-arrows" aria-label="Arrows" title="Show the better move as an arrow"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19L18 6M8 6h10v10"/></svg></button>
           <button type="button" class="ctrl-btn" id="btn-flip" aria-label="Flip board" title="Flip board">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4M7 4L4 7M7 4l3 3M17 4v16M17 20l-3-3M17 20l3-3"/></svg>
           </button>
@@ -1368,6 +1383,12 @@
       <label class="settings-check">Next mistake <input type="checkbox" data-review-button="mistakes"/></label>
       <label class="settings-check">First and last move <input type="checkbox" data-review-button="ends"/></label>
       <p class="club-note">Shown with Previous and Next while you review a game.</p>
+    </section>
+
+    <section class="settings-group" aria-labelledby="settings-arrows-title">
+      <h3 id="settings-arrows-title">Board</h3>
+      <label class="settings-check">Show arrows <input type="checkbox" id="settings-arrows"/></label>
+      <p class="club-note">A green arrow points at the better move.</p>
     </section>
 
     <section class="settings-group" aria-labelledby="settings-backup-title">
