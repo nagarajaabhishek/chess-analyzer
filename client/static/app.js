@@ -1382,16 +1382,30 @@ function resultInWords(game, result) {
 function renderReviewInsights(result) {
   const color = (state.currentGame?.player_color || "White").toLowerCase();
   const { turn, habit } = ReviewMath.insights(result.moves, color);
-  const name = side => escapeHtml(side === "white" ? result.white_player : result.black_player);
+  const name = side => (side === "white" ? result.white_player : result.black_player);
+  // Built from text, not HTML: player names come from pasted games
+  const node = (tag, cls, ...children) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    el.append(...children);
+    return el;
+  };
   document.querySelectorAll(".review-insights").forEach(el => {
     el.classList.toggle("hidden", !turn && !habit);
-    el.innerHTML = (turn ? `
-      <button type="button" class="insight" data-move="${turn.index}">
-        <span class="insight-title">Turning point</span>
-        <span>${CLS[turn.move.cls].emoji} <b>${turn.move.move_num}${turn.move.color === "white" ? "." : "..."} ${escapeHtml(turn.move.san)}</b>:
-          ${name(turn.move.color)}'s winning chances went from ${turn.before}% to ${turn.after}%.</span>
-      </button>` : "") + (habit ? `
-      <div class="insight"><span class="insight-title">Worth working on: ${name(color)}</span><span>${habit}</span></div>` : "");
+    el.replaceChildren();
+    if (turn) {
+      const { move } = turn;
+      const box = node("button", "insight",
+        node("span", "insight-title", "Turning point"),
+        node("span", "", `${CLS[move.cls].emoji} `,
+          node("b", "", `${move.move_num}${move.color === "white" ? "." : "..."} ${move.san}`),
+          `: ${name(move.color)}'s winning chances went from ${turn.before}% to ${turn.after}%.`));
+      box.type = "button";
+      box.dataset.move = turn.index;
+      el.append(box);
+    }
+    if (habit) el.append(node("div", "insight",
+      node("span", "insight-title", `Worth working on: ${name(color)}`), node("span", "", habit)));
   });
 }
 document.addEventListener("click", e => {
