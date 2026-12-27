@@ -1152,6 +1152,8 @@ function initLoadingBoard(game) {
   });
 }
 
+window.addEventListener("resize", () => state.loadingBoard?.resize()); // turning a tablet
+
 function destroyLoadingBoard() {
   if (!state.loadingBoard) return;
   try { state.loadingBoard.destroy(); } catch (_) {}
