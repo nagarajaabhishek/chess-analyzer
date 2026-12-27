@@ -5208,22 +5208,60 @@ button.footer-link { padding: 0; }
   :root:where(.tabs) { --column: calc(min(100vw, 1440px) - 16px); } /* 24px at each side of what is on the page */
   .tabs .club-page { max-width: var(--column); }
 
-  .tabs .home-strip { margin: 6px 0 0; padding: 0; gap: 12px; }
+  .tabs .home-strip { margin: 6px 0 0; padding: 0; gap: 8px; }
   .tabs .home-rating { flex: 1 1 0; min-width: 0; padding: 14px 4px; }
   .tabs .home-rating strong { font-size: 21px; }
+  .tabs .home-rating small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tabs .home-game { min-height: 68px; }
   .tabs .home-game-who { font-size: 17px; }
   .tabs .home-game small { font-size: 14px; }
   .tabs .home-continue-text strong { font-size: 20px; }
   .tabs .home-continue-info { font-size: 14px; }
 
-  .tabs .my-games-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
-  .tabs .my-game { margin: 0; min-width: 0; }
+  /* Home: a card for each game, with its final position */
+  .tabs .home-games { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; margin-top: 8px; }
+  .tabs .home-card { position: relative; align-items: stretch; padding: 10px; background: var(--card); border: 1px solid var(--border-2); border-radius: 14px; }
+  .tabs .home-card:active { background: var(--card-2); }
+  .tabs .home-card .mini-board { width: 124px; height: 124px; }
+  .tabs .home-card .home-game-text { display: flex; flex-direction: column; gap: 5px; }
+  .tabs .home-card .home-game-who { font-size: 16px; }
+  .tabs .home-card-result { display: flex; align-items: center; gap: 7px; font-size: 14px; white-space: nowrap; }
+  .tabs .home-card small.home-card-opening { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: 13px; line-height: 1.3; }
+  .tabs .home-card small.home-card-when { margin-top: auto; padding-right: 48px; font-size: 13px; }
+  .tabs .home-card .home-game-review { position: absolute; right: 10px; bottom: 10px; width: 40px; height: 40px; line-height: 40px; }
+
+  /* My games: a gallery of boards */
+  .tabs .my-games-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; margin-top: 16px; }
+  .tabs .my-games-list.few { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+  .tabs .my-game { position: relative; align-items: stretch; margin: 0; padding: 0; min-width: 0; border-radius: 14px; }
+  .tabs .my-game-open { display: flex; flex-direction: column; padding: 12px; }
+  .tabs .my-game-open .mini-board { display: grid; width: 100%; height: auto; aspect-ratio: 1; margin-bottom: 10px; }
+  .tabs .my-game-open strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; padding-right: 40px; font-size: 16px; line-height: 1.3; white-space: normal; overflow-wrap: anywhere; }
+  .tabs .my-game-open strong + span { padding-right: 40px; }
+  .tabs .my-game [data-delete] { position: absolute; right: 4px; top: calc(100cqw - 8px); }
+  .tabs .my-game { container-type: inline-size; }
+
+  .tabs .kpi-card { padding: 16px 20px; }
+  .tabs #view-games :is(.page-header, .games-kpi-row, .games-analytics-row) { padding-left: 24px; padding-right: 24px; }
+  .tabs #view-games .games-kpi-row { margin-top: 8px; gap: 12px; }
+  .tabs #view-games .games-analytics-row { margin: 12px 0; }
+  .tabs .kpi-title { font-size: 13px; }
+  .tabs .kpi-value { font-size: 24px; }
+  .tabs .kpi-value-sm { font-size: 18px; line-height: 1.4; }
+  .tabs .stats-more { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0 24px 24px; }
   .tabs .my-games-list > :not(.my-game) { grid-column: 1 / -1; }
 
   .tabs .settings-page { columns: 2; column-gap: 16px; }
   .tabs .settings-page .club-head { column-span: all; }
-  .tabs .settings-group { margin: 0 0 16px; padding: 18px; break-inside: avoid; }
+  .tabs .settings-group { margin: 0 0 16px; padding: 20px; break-inside: avoid; }
+  .tabs .settings-group h3 { font-size: 18px; }
+  .tabs .settings-group .club-note { font-size: 14.5px; }
+  .tabs .settings-check, .tabs .settings-links > * { min-height: 54px; font-size: 16.5px; }
+  .tabs .settings-group :is(.mode-btn, .btn, .btn-ghost, .club-input) { min-height: 48px; font-size: 16px; }
+
+  /* Help pages: wider, with bigger letters so the lines stay readable */
+  .tabs .about-section { max-width: 940px; }
+  .tabs :is(#content-body, .about-card) p { font-size: 18px; }
 
   .tabs .rec-form:not(.hidden) { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; }
   .tabs .rec-form > :is(.club-head, .rec-form-actions, :has(textarea)) { grid-column: 1 / -1; }
@@ -5238,22 +5276,33 @@ button.footer-link { padding: 0; }
   /* Three full moves in each row, under the widest board that fits */
   .stacked .mobile-moves-scroll > .mobile-move-pair { flex-basis: 33.33%; }
 }
-@media (max-width: 699px) { .play-phrases { display: none; } }
+@media (max-width: 699px) { .play-tablet, .stats-more { display: none; } }
+@media (min-width: 700px) and (orientation: portrait) {
+  .tabs .settings-group { padding: 26px 22px; }
+  .tabs .settings-check, .tabs .settings-links > * { min-height: 64px; }
+  .tabs .kpi-card { min-height: 130px; }
+  .tabs .stats-more { grid-template-columns: 1fr; }
+}
 /* Held sideways: Home shows the last review and ratings beside the games */
-@media (min-width: 1000px) {
+@media (min-width: 1000px) and (orientation: landscape) {
   .tabs .mobile-home:not(.mobile-home--call) {
     display: grid;
-    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-    grid-template-rows: repeat(6, auto) 1fr;
-    column-gap: 32px;
+    grid-template-columns: var(--home-side) minmax(0, 1fr);
+    column-gap: 24px;
     align-items: start;
   }
-  .tabs .mobile-home > * { grid-column: 1; }
-  .tabs .mobile-home > .mobile-home-brand { grid-column: 1 / -1; }
-  .tabs .mobile-home > #home-history { grid-column: 2; grid-row: 2 / span 6; margin-top: 8px; }
+  .tabs #view-home { --home-side: calc((min(100vw, 1440px) - 72px) * .39); }
+  .tabs .mobile-home > * { grid-column: 1 / -1; }
+  .tabs .home-side { display: block; grid-column: 1; position: sticky; top: calc(8px + env(safe-area-inset-top, 0px)); }
+  .tabs .mobile-home > #home-history { grid-column: 2; margin-top: 8px; }
+  /* The big button sits under that column, so the games get the whole height */
+  .tabs .has-player .home-main-action { left: calc((100vw - min(100vw, 1440px)) / 2 + 24px); right: auto; width: var(--home-side); margin-bottom: 14px; padding: 0; background: none; border: 0; }
+  .tabs .has-player :is(#section-analysis .section-container, .mobile-home--call) { padding-left: calc(var(--home-side) + 40px); }
+  .tabs .home-side .home-rating small { font-size: 11.5px; }
   /* The last game on a board that fills the column down to the ratings */
   .tabs .home-continue { position: relative; flex-direction: column; margin-top: 8px; padding: 16px; }
-  .tabs .home-continue .mini-board { width: min(100%, calc(100dvh - 540px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))); min-width: 180px; height: auto; aspect-ratio: 1; }
+  .tabs .home-continue .mini-board { width: min(100%, calc(100dvh - var(--home-rest, 524px) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))); min-width: 180px; height: auto; aspect-ratio: 1; }
+  .tabs .home-side:has(#home-note:not(.hidden)) { --home-rest: 626px; }
   .tabs .home-continue-text { flex: none; width: 100%; padding-right: 32px; }
   .tabs .home-continue-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tabs .home-continue-text > :is(strong, .home-continue-vs) { display: inline; font-size: 18px; } /* one line */
@@ -5262,7 +5311,7 @@ button.footer-link { padding: 0; }
   /* Recording: the board takes the height of the screen, the moves the rest */
   html.tabs:not(.stacked) .rec-game { max-width: 1440px; }
   html.tabs:not(.stacked) .rec-game:not(.hidden) { grid-template-columns: minmax(320px, min(64%, calc(100dvh - 140px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)))) minmax(300px, 1fr); }
-  html.tabs:not(.stacked) .rec-moves { height: max(160px, calc(100dvh - 480px)); }
+  html.tabs:not(.stacked) .rec-moves { height: max(160px, calc(100dvh - 380px)); }
 }
 
 /* Arrows on or off, always in sight on tablets. Phones have it under the moves and in Settings;
@@ -5319,3 +5368,35 @@ button.insight { cursor: pointer; }
   border-top: 1px solid var(--border);
 }
 :where(.stacked) :is(.mobile-bottom-bar, .rec-dock) { box-shadow: none; }
+
+/* Tablets hold Home's games beside this; on phones it is just part of the page */
+.home-side { display: contents; }
+.stats-card { justify-content: flex-start; }
+.stats-card h3 { font-size: 18px; }
+.stats-card h3 small { margin-left: 6px; font-size: 13px; font-weight: 400; color: var(--text-2); }
+.stats-card p { margin-top: 12px; font-size: 15px; color: var(--text-2); }
+.stats-card p strong { color: var(--text); }
+.stats-graph { position: relative; flex: 1; min-height: clamp(150px, 22dvh, 260px); margin-top: 16px; padding-left: 48px; }
+.stats-graph span { position: absolute; left: 0; top: -8px; font-size: 13px; color: var(--text-2); }
+.stats-graph span + span { top: auto; bottom: -8px; }
+.stats-graph svg { position: absolute; inset: 0 0 0 48px; width: calc(100% - 48px); height: 100%; overflow: visible; border-block: 1px solid var(--border); }
+.stats-graph polyline { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.stats-openings { margin-top: 6px; list-style: none; }
+.stats-openings li { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; padding: 8px 0; font-size: 15px; }
+.stats-openings li > :nth-child(2) { color: var(--text-2); }
+.stats-bar { grid-column: 1 / -1; display: flex; gap: 2px; height: 6px; }
+.stats-bar i { border-radius: 3px; background: #94a3b8; }
+.stats-bar .is-Win { background: var(--best); }
+.stats-bar .is-Loss { background: var(--blunder); }
+.play-steps { margin: 10px 0 0; padding-left: 22px; font-size: 15px; line-height: 1.6; color: var(--text-2); }
+.play-steps li { padding: 4px 0; }
+@media (min-width: 700px) {
+  .tabs #view-play .play-section.app-only { grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr; }
+  .tabs #view-play .play-phrases { grid-column: 2; grid-row: 1 / span 2; display: flex; flex-direction: column; }
+  .tabs .play-phrases .game-facts { flex: 1; display: grid; font-size: 16px; }
+  .tabs .play-phrases .game-facts div { align-items: center; }
+}
+@media (min-width: 700px) and (orientation: portrait) {
+  .tabs .play-phrases .game-facts div { min-height: 66px; }
+  .tabs #view-play :is(.bot-selector-card p, .play-steps) { font-size: 17px; }
+}
