@@ -195,7 +195,14 @@
    * @param {object} move uci, color, eval_cp (White's side) and engine_lines (after the move)
    * @param {Array} before the engine's lines for the position before it, best first
    */
-  function labelMove(move, before, fenBefore, previousUci, Chess) {
+  /** Known opening theory (js/openings.js): from one listed position to another. A listed move that
+      loses more than 10% is still called what it is; the Damiano Defense has a name and is bad. */
+  function isBook(fenBefore, fenAfter, drop) {
+    const book = global.Openings;
+    return !!book && drop <= 10 && book.has(fenBefore) && book.has(fenAfter);
+  }
+
+  function labelMove(move, before, fenBefore, previousUci, Chess, afterError = false) {
     const isWhite = move.color === "white";
     const wp = cp => winPercentForSide(cp, isWhite);
     const best = before?.[0];
@@ -207,6 +214,8 @@
     const isBest = move.uci === best.uci || before.some(line => line.uci === move.uci && line.cp === best.cp);
     const [reply, otherReply] = move.engine_lines || [];
     const drop = beforeWP - afterWP;
+    // Punishing a listed mistake is worth its own label
+    if (!afterError && isBook(fenBefore, move.fen, drop)) return { cls: "book", isBest, missed: false };
     const replyGap = reply && otherReply && reply.uci.slice(2, 4) !== move.uci.slice(2, 4) && !/[+#]$/.test(move.san)
       ? wp(otherReply.cp) - wp(reply.cp) : 0;
     const idea = isBest || drop <= 10 ? moveIdea(fenBefore, move.uci, Chess) : null;
@@ -227,7 +236,7 @@
   }
 
   /** Bump when the labels, accuracy or game rating change: saved reviews are then labelled again. */
-  const LABELS_VERSION = 1;
+  const LABELS_VERSION = 2;
   /** Labels that no longer exist, still stored with explored moves in saved reviews. */
   const OLD_LABELS = { excellent: "good", book: "good", inaccuracy: "mistake", miss: "mistake" };
 
@@ -240,11 +249,11 @@
       const before = move.candidates?.length ? move.candidates : last?.engine_lines;
       const side = sides[move.color];
       if (before?.length) {
-        const { cls, isBest, missed } = labelMove(move, before, fen, last?.uci, Chess);
+        const lastSlip = !!last && (last.cls === "mistake" || last.cls === "blunder");
+        const { cls, isBest, missed } = labelMove(move, before, fen, last?.uci, Chess, lastSlip);
         const wp = cp => winPercentForSide(cp, move.color === "white");
         const beforeWP = wp(before[0].cp);
-        const lastSlip = last && (last.cls === "mistake" || last.cls === "blunder");
-        Object.assign(move, { cls, is_best: isBest, missed: missed && !!lastSlip });
+        Object.assign(move, { cls, is_best: isBest, missed: missed && lastSlip });
         move.best_uci = isBest ? null : before[0].uci;
         move.best_san = isBest ? null : before[0].san;
         move.move_accuracy = Math.round(moveAccuracyFromWinPercents(beforeWP, wp(move.eval_cp)) * 10) / 10;
@@ -268,6 +277,8 @@
       if (acc.length) result[`${color}_accuracy`] = gameAccuracyWeighted(acc);
       result[`${color}_moves_rated`] = acc.length;
     }
+    // The real name, over the game file's own tag or none at all
+    result.opening = global.Openings?.name(result.moves.map(m => m.fen)) || result.opening;
     result.labels = LABELS_VERSION;
     return result;
   }

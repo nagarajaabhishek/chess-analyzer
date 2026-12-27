@@ -2436,6 +2436,7 @@ button.rt-count:hover {
 .cls-tricky     { color: #a78bfa; }
 .cls-best       { color: var(--best); }
 .cls-good       { color: var(--good); }
+.cls-book       { color: #b08d57; }
 .cls-mistake    { color: var(--mistake); }
 .cls-blunder    { color: var(--blunder); }
 
