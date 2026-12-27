@@ -22,7 +22,7 @@ const state = {
   liveEvalLines: [],
   // Variation navigation
   currentVariationPath: [],
-  showBestArrow: true,  // the green arrow (see arrowMove)
+  showBestArrow: localStorage.getItem("chessnow_arrows") !== "0",  // the green arrow (see arrowMove)
   fromCache: false,
   forceReanalyze: false,
   selectedSquare: null, // square with legal-move hints shown
@@ -2822,13 +2822,13 @@ function getSquareCoordinates(square) {
 const ARROW_COLOR = "rgba(34, 197, 94, 0.8)";
 
 /** The one move worth pointing at. In a side line that is the best next move; in the game
-    itself, what should have been played instead of a mistake or blunder. */
+    itself, the move the coach calls better than the one played. */
 function arrowMove() {
   if (!state.result || !state.showBestArrow) return null;
   if (state.currentVariationPath?.length) return state.liveEvalLines[0]?.uci || null;
   const move = getActiveMoves()[state.moveIndex];
-  const isBadMove = ERROR_CLS.has(displayCls(move));
-  return isBadMove && !move.is_best && move.best_uci !== move.uci ? move.best_uci || null : null;
+  const cls = displayCls(move);
+  return (cls === "good" || ERROR_CLS.has(cls)) && !move.is_best && move.best_uci !== move.uci ? move.best_uci || null : null;
 }
 
 function drawBoardArrow() {
@@ -2852,16 +2852,25 @@ function drawBoardArrow() {
         <path d="M 0 0 L 4.2 2.1 L 0 4.2 z" fill="${ARROW_COLOR}"/>
       </marker></defs>
       <line x1="${from.x}" y1="${from.y}" x2="${from.x + (to.x - from.x) * part}" y2="${from.y + (to.y - from.y) * part}"
-            stroke="${ARROW_COLOR}" stroke-width="4.5" marker-end="url(#arrowhead)"/>
+            stroke="${ARROW_COLOR}" stroke-width="${Math.max(4.5, width / 100)}" marker-end="url(#arrowhead)"/>
     </svg>`);
 }
 
-/** "Show Arrows" beside the engine lines and "Best" on phones are the same setting. */
+/** Every arrows button and checkbox is the same setting, and it is remembered. */
 function setShowArrow(on) {
   state.showBestArrow = on;
-  $("chk-show-arrows").checked = on;
-  $("btn-mobile-show-best").classList.toggle("active", on);
+  localStorage.setItem("chessnow_arrows", on ? "1" : "0");
+  showArrowSetting();
   drawBoardArrow();
+}
+
+function showArrowSetting() {
+  const on = state.showBestArrow;
+  $("chk-show-arrows").checked = $("settings-arrows").checked = on;
+  document.querySelectorAll(".btn-arrows, #btn-mobile-show-best").forEach(btn => {
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-pressed", String(on));
+  });
 }
 
 // ── Move list ──────────────────────────────────────────
@@ -3535,9 +3544,8 @@ $("btn-mobile-next").addEventListener("click", () => stepForwardOneMove());
 $("btn-mobile-flip").addEventListener("click", () => {
   flipBoard();
 });
-$("btn-mobile-show-best").addEventListener("click", () => {
-  setShowArrow(!state.showBestArrow);
-});
+document.querySelectorAll(".btn-arrows, #btn-mobile-show-best").forEach(btn =>
+  btn.addEventListener("click", () => setShowArrow(!state.showBestArrow)));
 $("btn-mobile-retry").addEventListener("click", () => {
   // Go back one move so the user can retry dragging a different variation
   stepBackOneMove();
@@ -3580,7 +3588,8 @@ document.querySelectorAll(".sidebar-tab").forEach(tab => {
   });
 });
 
-$("chk-show-arrows").addEventListener("change", e => setShowArrow(e.target.checked));
+for (const id of ["chk-show-arrows", "settings-arrows"])
+  $(id).addEventListener("change", e => setShowArrow(e.target.checked));
 
 // ── Phone configuration helper ────────────────────────
 function formatPhoneNumber(phoneNumberString) {
@@ -4207,8 +4216,7 @@ initSheets();
 initFeedback();
 ClubGames.init();
 initNavDrawer();
-$("btn-mobile-show-best")?.classList.toggle("active", !!state.showBestArrow);
-$("chk-show-arrows") && ($("chk-show-arrows").checked = true);
+showArrowSetting();
 
 // Initialize dynamic SPA hash routing
 window.addEventListener("hashchange", handleHashRouting);

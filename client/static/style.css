@@ -5264,6 +5264,16 @@ button.footer-link { padding: 0; }
   html.tabs:not(.stacked) .rec-moves { height: max(160px, calc(100dvh - 480px)); }
 }
 
+/* Arrows on or off, always in sight on tablets. Phones have it under the moves and in Settings;
+   the computer website beside the engine lines. */
+.btn-arrows { display: none; }
+.tabs .sidebar-controls .btn-arrows { display: flex; }
+@media (min-width: 700px) {
+  .stacked.tabs .mobile-engine-wrap .btn-arrows { display: grid; }
+}
+.btn-arrows.active { color: #22c55e; border-color: #22c55e; }
+.tabs.show-ends .sidebar-controls .move-counter { display: none; } /* no room for both */
+
 /* ── Under the review table: what to take from the game, and the game itself ── */
 .review-insights { display: grid; gap: 8px; margin-top: 12px; }
 .insight {
