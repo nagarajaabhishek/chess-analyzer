@@ -2212,7 +2212,7 @@ function scrollToActive() {
   });
 }
 
-function setCoachContent({ hidden, badgeText, badgeBg, badgeColor, title, html, text }) {
+function setCoachContent({ hidden, badgeText, badgeBg, badgeColor, title, html, text, onTap }) {
   const targets = [
     {
       panel: $("coach-panel"),
@@ -2244,10 +2244,20 @@ function setCoachContent({ hidden, badgeText, badgeBg, badgeColor, title, html, 
       if (html != null) t.body.innerHTML = html;
       else t.body.textContent = text || "";
     }
+    t.panel.classList.toggle("coach-panel--tap", !!onTap);
+    t.panel.onclick = onTap || null;
   }
   sizeMobileMoves(); // the text may now need more or fewer lines
 }
 
+/** Explanation text with *moves* in bold; the one named `button` can be tapped to see it on the board. */
+function coachMoves(text, button) {
+  return escapeHtml(text).replace(/\*([^*]+)\*/g, (_, san) => {
+    if (san !== button) return `<b>${san}</b>`;
+    button = null; // only the first time it is named
+    return `<button type="button" class="coach-show" aria-label="Show ${san} on the board">${san}</button>`;
+  });
+}
 function updateCoachBubble() {
   if (state.moveIndex === -1) {
     setCoachContent({
@@ -2285,6 +2295,7 @@ function updateCoachBubble() {
   const clsInfo = CLS[move.cls];
   const sanText = `<b>${move.san}</b>`;
   let comment = "";
+  let show = null; // the opponent's reply, played on the board when the explanation is tapped
   switch (move.cls) {
     case "brilliant":
       comment = `Brilliant! ${sanText} gives up a piece, and it works.`;
@@ -2304,13 +2315,17 @@ function updateCoachBubble() {
       break;
     }
     case "good":
-      comment = `${sanText} is a good move.` + (move.best_san ? ` <b>${move.best_san}</b> was a little better.` : "");
+      comment = `${sanText} is a good move. ` + (coachMoves(Explain.strongerWin(moves, state.moveIndex, state.result.start_fen, Chess))
+        || (move.best_san ? `<b>${move.best_san}</b> was a little better.` : ""));
       break;
     case "mistake":
-    case "blunder":
-      comment = (move.missed ? `Missed chance: ${sanText} lets the opponent off the hook.` : `${sanText} is a ${move.cls}.`)
-        + (move.best_san ? ` The best move was <b>${move.best_san}</b>.` : "");
+    case "blunder": {
+      const why = Explain.mistake(moves, state.moveIndex, state.result.start_fen, Chess);
+      show = why.show;
+      comment = (move.missed ? `Missed chance: ${sanText} lets the opponent off the hook. ` : `${sanText} is a ${move.cls}. `)
+        + coachMoves(why.text, show?.san);
       break;
+    }
     default:
       comment = `You played ${sanText}. Stockfish evaluates this position at ${move.eval_str}.`;
   }
@@ -2323,6 +2338,7 @@ function updateCoachBubble() {
     badgeColor: clsInfo ? clsBadgeContrast(move.cls) : "#110c07",
     title: `${clsInfo?.label || "Move"} · ${move.eval_str || "0.0"}`,
     html: comment,
+    onTap: show && (() => addEngineLineAsVariation({ ...show, pv: [show.uci] })),
   });
 }
 

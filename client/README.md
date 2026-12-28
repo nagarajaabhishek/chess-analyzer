@@ -99,6 +99,7 @@ client/
 │   ├── style.css
 │   ├── js/
 │   │   ├── review-math.js
+│   │   ├── explain.js          # Why a move was a mistake, in words
 │   │   ├── stockfish.js    # SF19 lite-single (generated)
 │   │   └── stockfish.wasm
 │   ├── pieces/
